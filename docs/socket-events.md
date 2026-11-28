@@ -1,0 +1,31 @@
+# Socket.IO contract
+
+The client supplies `auth.token` on handshake. Client payloads use the Junction slug as `roomId`. Acks use `{ ok: true, data }` or `{ ok: false, error: { code, message } }`. Types and validation schemas live in `packages/shared/src/index.ts`.
+
+| Event | Direction | Purpose |
+| --- | --- | --- |
+| room:join | Client to server | Requires REST membership. Acknowledges the unique guest roster. |
+| room:leave | Client to server | Removes this socket from the room. Use the REST route for a full guest membership leave. |
+| room:participants | Server to room | Current deduplicated roster. |
+| room:user-joined | Server to room | First socket for a guest joins. |
+| room:user-left | Server to room | Last socket for a guest leaves. |
+| message:send | Client to server | Persists a message and acknowledges its canonical record. |
+| message:reply | Client to server | Same persistence flow with a required same-room message reference. |
+| message:new | Server to room | Newly persisted message. Duplicate retries acknowledge the original message. |
+| message:reaction | Both | Client requests a toggle. Server broadcasts the canonical versioned message. |
+| chat:typing | Both | Temporary guest typing activity with client-side expiry. |
+| webrtc:join | Client to server | Room slug, directConsent and optional mutually accepted matchId. Reserves capacity and returns a socket-owned peer ID. |
+| webrtc:ready | Client to server | Confirms peerId before the reservation expires. Returns the voice snapshot. |
+| webrtc:leave | Client to server | Releases peerId and raised hand. Text membership is independent. |
+| webrtc:peers | Server to eligible voice sockets | Snapshot contains own peer ID, space number and guest, mic and raised-hand metadata. |
+| webrtc:signal | Both | Client sends peerId, target, signalId and offer, answer or candidate. Server derives from and sends to the addressed socket. |
+| webrtc:mic | Client to server | Sets on/off metadata for the caller's confirmed peerId. |
+| webrtc:hand | Client to server | Sets raised-hand metadata for the caller's confirmed peerId. |
+| webrtc:revoked | Server to affected socket | Indicates expired or revoked peerId and a UI message. |
+| match:queue | Client to server | Queues the authenticated guest with their current roomId and consent. |
+| match:accept | Client to server | Accepts an offered match ID. Both guests must accept before the voice space opens. |
+| match:cancel | Client to server | Leaves the queue or ends the offered or active match. |
+| match:state | Server to affected sockets | Current waiting, offered, active or idle state. |
+| social:updated | Server to affected guests | Signals clients to refetch their authorized social lists and profiles. Carries no relationship payload. |
+
+Clients resubscribe and synchronize history after reconnect. Socket disconnects and JWT expiration remove presence. Explicit logout revokes access and disconnects all sockets for that guest.

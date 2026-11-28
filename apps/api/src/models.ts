@@ -1,0 +1,87 @@
+import { Schema, model } from 'mongoose';
+import { avatars, emojis } from '@junction/shared';
+
+const base = { timestamps: true, versionKey: false } as const;
+export const Guests = model('GuestUser', new Schema({
+  guestId: { type: String, required: true, unique: true }, nickname: { type: String, required: true },
+  avatar: { type: String, enum: [...avatars], required: true },
+  bio: { type: String, default: '' },
+  language: { type: String, default: '' },
+  favoriteRooms: { type: [String], default: [] },
+  sharePresence: { type: Boolean, default: false },
+  sessionStatus: { type: String, enum: ['active', 'revoked'], default: 'active', required: true },
+  lastActiveAt: { type: Date, required: true }, expiresAt: { type: Date, required: true, expires: 0 },
+}, base));
+export const Sessions = model('GuestSession', new Schema({
+  guestId: { type: String, required: true, index: true }, sessionId: { type: String, required: true, unique: true },
+  refreshTokenHash: { type: String, required: true }, tokenFamilyId: { type: String, required: true },
+  expiresAt: { type: Date, required: true, expires: 0 }, revokedAt: { type: Date, default: null },
+  lastUsedAt: { type: Date, required: true },
+}, base));
+export const Junctions = model('Junction', new Schema({
+  name: { type: String, required: true }, slug: { type: String, required: true, unique: true },
+  description: { type: String, required: true }, category: { type: String, required: true },
+  city: { type: String, required: true }, image: { type: String, required: true },
+  isActive: { type: Boolean, default: true, required: true }, lastActivityAt: { type: Date, default: null },
+}, base));
+const membership = new Schema({
+  roomId: { type: String, required: true }, userId: { type: String, required: true },
+  status: { type: String, enum: ['joined', 'left'], required: true },
+  joinedAt: { type: Date, required: true }, lastActiveAt: { type: Date, required: true },
+  leftAt: { type: Date, default: null },
+}, base);
+membership.index({ roomId: 1, userId: 1 }, { unique: true });
+membership.index({ userId: 1, status: 1 });
+export const Memberships = model('RoomMembership', membership);
+
+const sender = new Schema({
+  guestId: { type: String, required: true }, nickname: { type: String, required: true },
+  avatar: { type: String, enum: [...avatars], required: true },
+}, { _id: false });
+const reply = new Schema({
+  id: { type: String, required: true }, nickname: { type: String, required: true },
+  content: { type: String, required: true },
+}, { _id: false });
+const reaction = new Schema({
+  guestId: { type: String, required: true }, emoji: { type: String, enum: [...emojis], required: true },
+}, { _id: false });
+const message = new Schema({
+  roomId: { type: String, required: true }, senderId: { type: String, required: true },
+  sender: { type: sender, required: true }, clientMessageId: { type: String, required: true },
+  content: { type: String, required: true }, replyTo: { type: reply, default: null },
+  reactions: { type: [reaction], default: [] }, isDeleted: { type: Boolean, default: false },
+  version: { type: Number, default: 0, required: true },
+}, base);
+message.index({ roomId: 1, isDeleted: 1, _id: -1 });
+message.index({ roomId: 1, senderId: 1, clientMessageId: 1 }, { unique: true });
+export const Messages = model('Message', message);
+const friendship = new Schema({
+  normalizedPairKey: { type: String, required: true, unique: true },
+  requesterId: { type: String, required: true },
+  recipientId: { type: String, required: true },
+  status: { type: String, enum: ['pending', 'accepted', 'rejected', 'cancelled'], required: true },
+  blockedBy: { type: [String], default: [] },
+  revision: { type: Number, required: true },
+  acceptedAt: { type: Date, default: null },
+  requestedAt: { type: Date, default: null },
+  requestId: { type: String, unique: true, sparse: true },
+  expiresAt: { type: Date, required: true, expires: 0 },
+}, base);
+friendship.index({ requesterId: 1, status: 1, _id: -1 });
+friendship.index({ recipientId: 1, status: 1, _id: -1 });
+friendship.index({ blockedBy: 1, _id: -1 });
+export const Friendships = model('Friendship', friendship);
+const restriction = new Schema({
+  roomId: { type: String, required: true }, guestId: { type: String, required: true },
+  moderatorId: { type: String, required: true }, action: { type: String, enum: ['kick', 'ban'], required: true },
+  expiresAt: { type: Date, required: true, expires: 0 },
+}, base);
+restriction.index({ roomId: 1, guestId: 1 }, { unique: true });
+export const VoiceRestrictions = model('VoiceRestriction', restriction);
+const report = new Schema({
+  roomId: { type: String, required: true }, targetId: { type: String, required: true },
+  reporterId: { type: String, required: true }, reason: { type: String, required: true },
+}, base);
+report.index({ roomId: 1, _id: -1 });
+export const VoiceReports = model('VoiceReport', report);
+export const models = [Guests, Sessions, Junctions, Memberships, Messages, Friendships, VoiceRestrictions, VoiceReports] as const;

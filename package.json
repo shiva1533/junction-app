@@ -1,0 +1,23 @@
+{
+  "name": "junction",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "26.x" },
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "dev": "npm run build -w @junction/shared && concurrently -k \"npm run dev -w @junction/api\" \"npm run dev -w @junction/web\"",
+    "build": "npm run build -w @junction/shared && npm run build -w @junction/api && npm run build -w @junction/web",
+    "typecheck": "npm run build -w @junction/shared && tsc --noEmit -p apps/api && tsc --noEmit -p apps/web",
+    "test": "npm run build -w @junction/shared && vitest run",
+    "test:presence": "node --test tests/presence.test.mjs",
+    "e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.56.0",
+    "@types/node": "^26.0.0",
+    "concurrently": "^9.0.0",
+    "typescript": "~5.9.3",
+    "vitest": "^4.0.0"
+  }
+}
+
