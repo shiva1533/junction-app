@@ -99,7 +99,7 @@ export function ReportGuest({ guest, roomId, messageId }: { guest: Guest; roomId
   </form>;
 }
 
-export function FriendsDialog({ close }: { close: () => void }) {
+export function FriendsDialog({ close, embedded }: { close: () => void; embedded?: boolean }) {
   const navigate = useNavigate();
   const cache = useQueryClient();
   const guestId = identity(state => state.session?.guest.guestId);
@@ -120,7 +120,7 @@ export function FriendsDialog({ close }: { close: () => void }) {
   const people = query.data?.pages.flatMap(page => page.people) ?? [];
   const filtered = people.filter(person => person.nickname.toLowerCase().includes(search.trim().toLowerCase()));
   if (selected) return <GuestSocialDialog guest={selected} close={() => setSelected(null)}/>;
-  return <Dialog title="Friends" close={close} className="friends-dialog">
+  return <Dialog title="Friends" close={close} className="friends-dialog" embedded={embedded}>
     <div className="tabs" aria-label="Social lists">{(Object.keys(lists) as List[]).map(tab =>
       <Button key={tab} className={list === tab ? 'selected' : ''} aria-pressed={list === tab}
         onClick={() => { setList(tab); setSearch(''); }}>{tab}</Button>)}</div>

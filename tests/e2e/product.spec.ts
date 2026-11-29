@@ -52,7 +52,11 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
   test.skip(process.env.TEST_PRODUCT_UI !== '1', 'Build the app and set TEST_PRODUCT_UI=1 to run this UI fixture.');
   const guest = { guestId: '3f366c3d-1111-4333-a54d-54e97a12fe11', nickname: 'Room Guest', avatar: 'moon',
     appearance: { mode: 'Dark', accent: 'Sunset', chatBackground: 'Dots', seasonal: false } };
-  const room = { slug: 'hyderabad', name: 'Hyderabad Junction', city: 'Hyderabad', category: 'Hangout', description: 'Meet new people.' };
+  const room = { slug: 'hyderabad', name: 'Hyderabad Junction', city: 'Hyderabad', category: 'Hangout', description: 'Meet new people.',
+    image: '/cities/hyderabad.svg', online: 1, voice: 1 };
+  const destination = { ...room, slug: 'pune', name: 'Pune Junction', city: 'Pune', online: 0, voice: 0 };
+  const sender = { guestId: '3f366c3d-2222-4333-a54d-54e97a12fe11', nickname: 'Room Friend', avatar: 'wave' };
+  const thread = { id: 'dm-room-friends', name: 'Room Friends', kind: 'group', members: [guest, sender], unread: 2, avatar: 'wave', owner: false, muted: false };
   const message = (number: number, content: string, clientMessageId = guest.guestId) => ({
     id: number.toString(16).padStart(24, '0'), clientMessageId, roomId: room.slug, sender: guest,
     content, replyTo: null, reactions: {}, version: 1, generation: 0, createdAt: '2026-11-01T10:00:00.000Z',
@@ -63,10 +67,13 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
   let latest = message(32, '');
   let joins = 0;
   let roomSocket = '';
+  let roomLeaves = 0;
+  let mediaLeaves = 0;
+  let destinationAttempts = 0;
+  let exitAttempts = 0;
   const socket = socketFixture((event, data, reply, sid) => {
     if (event === 'room:join') {
-      joins++;
-      roomSocket = sid;
+      if (data.roomId === room.slug) { joins++; roomSocket = sid; }
       reply([guest]);
     }
     if (event === 'message:send') {
@@ -79,7 +86,15 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
       reply(latest);
     }
     if (event === 'webrtc:join' || event === 'webrtc:ready') reply(voiceSnapshot);
-    if (event === 'webrtc:leave') reply(null);
+    if (event === 'webrtc:leave') { mediaLeaves++; reply(null); }
+    if (event === 'webrtc:hand') {
+      reply(null);
+      socket.emit(sid, 'webrtc:peers', { ...voiceSnapshot, peers: [{ ...voiceSnapshot.peers[0], hand: data.up }] });
+    }
+    if (event === 'room:quick-reaction') {
+      reply(null);
+      socket.emit(sid, 'room:quick-reaction', { id: data.eventId, peerId: data.peerId, emoji: data.emoji });
+    }
     if (event === 'screen:request') reply({ shareId: guest.guestId });
     if (event === 'screen:started') {
       reply(null);
@@ -120,9 +135,30 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
     if (path === '/socket.io/') return socket.route(route, url);
     if (path === '/api/v1/auth/refresh') return route.fulfill({ json: { guest, accessToken: 'fixture', expiresAt: Date.now() + 600_000 } });
     if (path === '/api/v1/moderation/access') return route.fulfill({ json: { allowed: false } });
-    if (path === '/api/v1/junctions') return route.fulfill({ json: { rooms: [room] } });
+    if (path === '/api/v1/junctions') return route.fulfill({ json: { rooms: [room, destination,
+      { ...destination, slug: 'closed-fixture', name: 'Full Junction', full: true },
+      { ...destination, slug: 'private-fixture', name: 'Private Junction', visibility: 'private' },
+    ] } });
     if (path === '/api/v1/junctions/hyderabad') return route.fulfill({ json: room });
     if (path === '/api/v1/junctions/hyderabad/join') return route.fulfill({ json: {} });
+    if (path === '/api/v1/junctions/hyderabad/leave') { roomLeaves++; return route.fulfill({ json: null }); }
+    if (path === '/api/v1/junctions/pune') return route.fulfill({ json: destination });
+    if (path === '/api/v1/junctions/pune/join') {
+      if (++destinationAttempts === 1) return route.fulfill({ status: 409, json: { error: { code: 'ROOM_FULL', message: 'Room filled up.' } } });
+      return route.fulfill({ json: {} });
+    }
+    if (path === '/api/v1/junctions/pune/leave') {
+      if (++exitAttempts === 1) return route.fulfill({ status: 503, json: { error: { code: 'NETWORK', message: 'Cleanup unavailable.' } } });
+      return route.fulfill({ json: null });
+    }
+    if (path === '/api/v1/junctions/pune/messages' || path === '/api/v1/junctions/' + thread.id + '/messages')
+      return route.fulfill({ json: { messages: [], nextCursor: null, generation: 0 } });
+    if (path === '/api/v1/conversations') return route.fulfill({ json: [thread] });
+    if (path === '/api/v1/conversations/' + thread.id + '/notifications') {
+      thread.muted = route.request().postDataJSON().muted;
+      return route.fulfill({ json: { muted: thread.muted } });
+    }
+    if (path === '/api/v1/friends/requests') return route.fulfill({ json: { people: [], cursor: null, pendingIncoming: 0 } });
     if (path === '/api/v1/junctions/hyderabad/messages') return route.fulfill({ json: { messages: history, nextCursor: null, generation: 0 } });
     if (path === '/api/v1/voice/config') return route.fulfill({ json: { mode: 'all', iceServers: [], timeoutMs: 8000, bitrate: 20000 } });
     const asset = path.startsWith('/assets/') || path === '/junction.svg' ? resolve(output, '.' + path) : resolve(output, 'index.html');
@@ -143,6 +179,56 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
     await page.getByRole('button', { name: 'Accept and enable voice' }).click();
     await expect(page.getByText('1 in voice', { exact: true })).toBeVisible();
     await expect(page.getByText('Room Guest (you)')).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Discovery navigation' })).toBeHidden();
+    await page.getByRole('button', { name: 'Explore Junctions' }).click();
+    const explorer = page.getByRole('dialog', { name: 'Explore Junctions' });
+    await expect(explorer.getByRole('button', { name: 'Current' })).toBeDisabled();
+    await expect(explorer.getByRole('button', { name: 'Full' })).toBeDisabled();
+    await expect(explorer.getByText('Private Junction', { exact: true })).toHaveCount(0);
+    await explorer.getByLabel('Search Junctions').fill('Pune');
+    await explorer.getByRole('button', { name: 'Switch' }).click();
+    await expect(explorer.getByText('Room filled up.')).toBeVisible();
+    expect(roomLeaves).toBe(0);
+    expect(mediaLeaves).toBe(0);
+    await explorer.getByRole('button', { name: 'Close' }).click();
+    await expect(page.getByRole('button', { name: 'Explore Junctions' })).toBeFocused();
+    await page.getByRole('button', { name: 'Raise hand', exact: true }).click();
+    await expect(page.getByLabel('Hand raised')).toBeVisible();
+    await page.getByRole('button', { name: 'Lower hand', exact: true }).click();
+    await page.getByLabel('Reactions', { exact: true }).click();
+    const emojis = page.getByRole('group', { name: 'Voice emojis' });
+    await expect(emojis.getByRole('button')).toHaveCount(10);
+    await emojis.getByRole('button', { name: 'Heart', exact: true }).click();
+    await expect(page.getByRole('img', { name: 'Heart reaction' })).toBeVisible();
+    await expect(page.getByRole('img', { name: 'Heart reaction' })).toHaveCount(0);
+    await page.bringToFront();
+    const incoming = { id: 'notice-1', kind: 'groupMessages', roomId: thread.id, sender,
+      groupName: thread.name, preview: 'Hey from the group', createdAt: new Date().toISOString() };
+    for (const sid of socket.ids()) {
+      socket.emit(sid, 'notification:message', incoming);
+      socket.emit(sid, 'notification:message', { ...incoming, id: 'notice-2', preview: 'Latest from the group' });
+      socket.emit(sid, 'notification:message', incoming);
+    }
+    const alerts = page.getByRole('complementary', { name: 'New messages' });
+    await expect(alerts.getByText('Latest from the group')).toBeVisible();
+    await expect(alerts.getByLabel('2 new messages')).toBeVisible();
+    await alerts.getByRole('button', { name: /Room Friends/ }).click();
+    const overlay = page.getByRole('dialog', { name: 'Messages' });
+    await expect(overlay.getByRole('heading', { name: thread.name })).toBeVisible();
+    await expect(page).toHaveURL(/junction\/hyderabad$/);
+    expect(mediaLeaves).toBe(0);
+    await overlay.getByRole('button', { name: 'Mute conversation', exact: true }).click();
+    await expect(overlay.getByRole('button', { name: 'Unmute conversation', exact: true })).toBeVisible();
+    await overlay.getByRole('button', { name: 'Close', exact: true }).click();
+    for (const sid of socket.ids()) {
+      socket.emit(sid, 'notification:message', { ...incoming, id: 'muted-notice', preview: 'Muted preview' });
+      socket.emit(sid, 'notification:message', { ...incoming, id: 'own-notice', roomId: 'dm-own', sender: guest });
+      socket.emit(sid, 'notification:message', { id: 'direct-notice', roomId: 'dm-direct', kind: 'privateMessages',
+        sender, createdAt: new Date().toISOString() });
+    }
+    await expect(alerts.getByText('New message received', { exact: true })).toBeVisible();
+    await expect(alerts.getByText('Muted preview', { exact: true })).toHaveCount(0);
+    await expect(alerts.getByRole('button', { name: /Dismiss message alert/ })).toHaveCount(1);
     await page.getByRole('button', { name: 'Invite someone' }).click();
     const invite = page.getByRole('dialog', { name: 'Invite someone' });
     await expect(invite.getByLabel('Room link')).toHaveValue('https://junction.example/junction/hyderabad');
@@ -173,6 +259,7 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
     await expect.poll(async () => (await picture.boundingBox())!.height).toBeGreaterThan(normalHeight);
     await stage.getByRole('button', { name: 'Stop Sharing', exact: true }).click();
     await expect(stage).toHaveCount(0);
+    await expect(alerts.getByText('New message received', { exact: true })).toBeHidden({ timeout: 6500 });
     await page.getByRole('button', { name: 'Room information' }).click();
     const info = page.getByRole('dialog', { name: 'Room information' });
     await expect(info.getByText(room.description)).toBeVisible();
@@ -246,6 +333,37 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
     await expect(chat.getByText(/Replying to .*Draft survives/)).toBeVisible();
     await expect(composer).toBeFocused();
     expect(joins).toBe(1);
+    await chat.getByRole('button', { name: 'Close chat' }).click();
+    await page.getByRole('button', { name: 'Leave voice', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Rejoin Voice' })).toBeVisible();
+    await expect(page).toHaveURL(/junction\/hyderabad$/);
+    await toggle.click();
+    await expect(chat.getByText('Draft survives', { exact: true })).toHaveCount(1);
+    await chat.getByRole('button', { name: 'Close chat' }).click();
+    await page.getByRole('button', { name: 'Rejoin Voice' }).click();
+    await expect(page.getByLabel('Microphone off', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Explore Junctions' }).click();
+    await explorer.getByLabel('Search Junctions').fill('Pune');
+    await explorer.getByRole('button', { name: 'Switch' }).click();
+    await expect(page).toHaveURL(/junction\/pune$/);
+    await expect(page.getByRole('heading', { name: 'Pune Junction' })).toBeVisible();
+    expect(roomLeaves).toBe(1);
+    await expect(page.getByLabel('Microphone off', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Share Screen', exact: true }).click();
+    await expect(stage.getByText('Live screen')).toBeVisible();
+    const leave = page.getByRole('button', { name: 'Leave Junction', exact: true });
+    const confirm = page.getByRole('dialog', { name: 'Leave Junction?' });
+    await leave.click();
+    await confirm.getByRole('button', { name: 'Stay here' }).click();
+    await expect(stage.getByText('Live screen')).toBeVisible();
+    await leave.click();
+    await confirm.getByRole('button', { name: 'Leave Junction', exact: true }).click();
+    await expect(page).toHaveURL('https://junction.example/');
+    await expect(page.getByText(/Server cleanup could not be confirmed/)).toBeVisible();
+    await expect.poll(() => exitAttempts).toBe(2);
+    await page.goto('https://junction.example/junction/pune');
+    await expect(page.getByRole('button', { name: 'Join Junction', exact: true })).toBeVisible();
+    expect(destinationAttempts).toBe(2);
   } finally {
     socket.close();
   }
@@ -275,9 +393,18 @@ test('warm-dark discovery, account tabs and optional guest entry at the project 
   await page.goto('https://junction.example/');
   await expect(page.getByRole('heading', { name: 'Find your people.' })).toBeVisible();
   const nav = page.getByRole('navigation', { name: 'Discovery navigation' });
-  await expect(nav.getByRole('button', { name: 'Discover', exact: true })).toHaveCount(1);
+  const mobileNav = test.info().project.name === 'mobile' ? 'link' : 'button';
+  await expect(nav.getByRole(mobileNav, { name: 'Discover', exact: true })).toHaveCount(1);
   await expect(page.getByRole('link', { name: 'Messages', exact: true })).toHaveCount(1);
-  await expect(page.getByRole('button', { name: 'Friends', exact: true })).toHaveCount(1);
+  await expect(nav.getByRole(mobileNav, { name: 'Friends', exact: true })).toHaveCount(1);
+  if (mobileNav === 'link') {
+    for (const width of [360, 390, 430]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect(nav.getByRole('link', { name: 'My Rooms', exact: true })).toBeInViewport();
+      await expect(nav.getByRole('link', { name: 'Discover', exact: true })).toHaveAttribute('aria-current', 'page');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+  }
   await expect(page.getByRole('button', { name: 'Shuffle Junction' })).toHaveCount(0);
   await page.getByLabel('Filter by category').selectOption('Hangout');
   await expect(page.locator('.junction-card')).toHaveCount(1);
@@ -375,11 +502,14 @@ test('custom room preview and private inbox render and work at narrow widths', a
   await page.goto('https://junction.example/');
   if ((page.viewportSize()?.width ?? 1024) < 600) await page.setViewportSize({ width: 320, height: 680 });
   const navigation = page.getByRole('navigation', { name: 'Discovery navigation' });
-  await expect(navigation.getByLabel('1 unread conversations')).toBeVisible();
+  const mobile = test.info().project.name === 'mobile';
+  const navigationRole = mobile ? 'link' : 'button';
+  const sectionRole = mobile ? 'region' : 'dialog';
+  await expect(navigation.getByLabel(mobile ? '2 unread messages' : '1 unread conversations')).toBeVisible();
   await expect(navigation.getByLabel('2 pending friend requests')).toBeVisible();
   await expect(page.getByRole('region', { name: 'Recent visits' }).getByRole('link', { name: 'Hyderabad Junction' })).toBeVisible();
-  await navigation.getByRole('button', { name: 'Friends' }).click();
-  const friends = page.getByRole('dialog', { name: 'Friends' });
+  await navigation.getByRole(navigationRole, { name: 'Friends' }).click();
+  const friends = page.getByRole(sectionRole, { name: 'Friends' });
   await expect(friends.getByText('Online', { exact: true })).toBeVisible();
   const friendActions = friends.getByLabel('Actions for Room Friend');
   await friendActions.press('Enter');
@@ -396,8 +526,8 @@ test('custom room preview and private inbox render and work at narrow widths', a
   await expect.poll(() => own.favoriteRooms).toEqual(['hyderabad']);
   await page.getByRole('group', { name: 'Discovery views' }).getByRole('button', { name: 'Favorites', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Join Hyderabad Junction' })).toBeVisible();
-  await navigation.getByRole('button', { name: 'My Rooms' }).click();
-  const ownRooms = page.getByRole('dialog', { name: 'My rooms' });
+  await navigation.getByRole(navigationRole, { name: 'My Rooms' }).click();
+  const ownRooms = page.getByRole(sectionRole, { name: 'My rooms' });
   await expect(ownRooms.getByText('3 online · 1 in voice · 20 seats')).toBeVisible();
   await expect(ownRooms.getByRole('link', { name: 'Manage room' })).toHaveAttribute('href', '/junction/r-evening?manage=1');
   await ownRooms.getByRole('button', { name: 'Close', exact: true }).click();
@@ -421,6 +551,17 @@ test('custom room preview and private inbox render and work at narrow widths', a
   await expect(page.getByRole('heading', { name: 'Messages' })).toBeVisible();
   await expect(page.getByLabel('Account menu')).toHaveCount(1);
   await expect(page.getByText('Private hello')).toBeVisible();
+  if (mobile) {
+    await expect(navigation.getByRole('link', { name: 'Messages' })).toHaveAttribute('aria-current', 'page');
+    await navigation.getByRole('link', { name: 'Friends' }).click();
+    await expect(friends).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/messages$/);
+    await page.getByRole('link', { name: /Room Friend/ }).click();
+    await expect(navigation).toBeHidden();
+    await page.getByRole('link', { name: 'Back to conversations' }).click();
+    await expect(navigation).toBeVisible();
+  }
   await page.getByRole('button', { name: 'Unread', exact: true }).click();
   await expect(page.getByText('Coffee Group')).toHaveCount(0);
   await page.getByRole('button', { name: 'New group' }).click();
@@ -587,7 +728,7 @@ test('account settings save profile and appearance, gate alerts, and show recove
     await expect(dialog.getByText('Notification preferences saved.', { exact: true })).toBeVisible();
     await close.click();
     socket.emit(sid, 'notification:message', { id: 'allowed-direct', kind: 'privateMessages' });
-    await expect(page.getByText('New private message', { exact: true })).toBeVisible();
+    await expect(page.getByText('New private message', { exact: true })).toHaveCount(0);
 
     await page.getByRole('navigation', { name: 'Discovery navigation' }).getByRole('link', { name: /Messages/ }).click();
     await page.getByRole('link', { name: /Weekend Group/ }).click();

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
-import { voiceSignal, type Guest } from '@junction/shared';
+import { quickReactionInput, voiceSignal, type Guest } from '@junction/shared';
 import { createVoice } from '../apps/api/src/voice.js';
 import { createMatching } from '../apps/api/src/matching.js';
 import { iceUrls, requireVoice } from '../apps/api/src/ice.js';
@@ -15,10 +15,11 @@ const signal = (peerId: string, target: string) => ({
 function setup(peers = 4, spaces = 2, total = 8) {
   const snapshot = vi.fn();
   const revoked = vi.fn();
-  const voice = createVoice({ peers, spaces, total, timeoutMs: 3000 }, { snapshot, revoked });
+  const reaction = vi.fn();
+  const voice = createVoice({ peers, spaces, total, timeoutMs: 3000 }, { snapshot, revoked, reaction });
   const reserve = (id: string, roomId = 'hyderabad', person = guest(id)) => voice.join(id, roomId, person, () => false);
   const ready = (id: string, roomId?: string, person?: Guest) => voice.ready(id, reserve(id, roomId, person).ownPeerId);
-  return { voice, reserve, ready, snapshot, revoked };
+  return { voice, reserve, ready, snapshot, revoked, reaction };
 }
 afterEach(() => {
   vi.useRealTimers();
@@ -54,6 +55,40 @@ it('expires an unconfirmed slot and sends a revocation', () => {
   vi.advanceTimersByTime(3000);
   expect(revoked).toHaveBeenCalledWith('one', expect.objectContaining({ peerId: first.ownPeerId }));
   expect(() => voice.ready('one', first.ownPeerId)).toThrow();
+});
+
+it('delivers quick reactions only to ready peers in the same authorized voice space', () => {
+  vi.useFakeTimers();
+  const { voice, ready, reserve, reaction } = setup(2, 2, 8);
+  const sender = guest('Sender');
+  const receiver = guest('Receiver');
+  const own = ready('sender', 'hyderabad', sender);
+  ready('receiver', 'hyderabad', receiver);
+  ready('other-space');
+  ready('other-room', 'delhi');
+  const pending = reserve('pending', 'delhi');
+  const input = { peerId: own.ownPeerId, emoji: '👏' as const, eventId: randomUUID() };
+  expect(quickReactionInput.safeParse({ ...input, emoji: 'x' }).success).toBe(false);
+  expect(quickReactionInput.safeParse({ ...input, senderId: receiver.guestId }).success).toBe(false);
+  expect(() => voice.react('receiver', input)).toThrow();
+  expect(() => voice.react('pending', { ...input, peerId: pending.ownPeerId })).toThrow();
+  voice.react('sender', input);
+  expect(reaction.mock.calls.map(([socket]) => socket)).toEqual(['sender', 'receiver']);
+  expect(reaction).toHaveBeenCalledWith('receiver', expect.objectContaining({ peerId: own.ownPeerId, emoji: '👏' }));
+  voice.react('sender', input);
+  expect(reaction).toHaveBeenCalledTimes(2);
+  expect(() => voice.react('sender', { ...input, eventId: randomUUID() })).toThrow(/moment/);
+  voice.block(sender.guestId, receiver.guestId);
+  reaction.mockClear();
+  for (let i = 0; i < 4; i++) {
+    vi.advanceTimersByTime(1000);
+    voice.react('sender', { ...input, eventId: randomUUID() });
+  }
+  expect(reaction.mock.calls.map(([socket]) => socket)).toEqual(Array(4).fill('sender'));
+  vi.advanceTimersByTime(1000);
+  voice.remove('sender');
+  const rejoined = ready('new-socket', 'hyderabad', sender);
+  expect(() => voice.react('new-socket', { ...input, peerId: rejoined.ownPeerId, eventId: randomUUID() })).toThrow(/moment/);
 });
 
 it('targets signals only once and rejects cross-room, unready and spoofed peers', () => {

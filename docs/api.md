@@ -17,7 +17,7 @@ Routes are under `/api/v1`. Errors have the shape `{ error: { code, message } }`
 | PATCH /account/profile | Bearer | Edits public profile details, card theme, cover preset and existing social preferences. Returns the updated own profile. |
 | PATCH /account/username | Registered bearer and current password | Sets a unique, normalized username. The backend enforces a 14-day cooldown between changes. |
 | PATCH /account/appearance | Bearer | Applies supplied theme, accent, chat-background and decoration fields. |
-| PATCH /account/notifications | Bearer | Applies supplied notification fields, including Do Not Disturb. |
+| PATCH /account/notifications | Bearer | Applies supplied notification fields, including Do Not Disturb and `messagePreviews`. |
 | POST /account/sessions/revoke | Registered bearer and current password | Revokes other active sessions and closes their sockets. |
 | PUT or DELETE /account/photo/:kind | Bearer | Uploads fixed-length RGB pixels or removes the current image. Kinds are `avatar` and `cover`. |
 | GET /profile-images/:id | Public | Returns a canonical PNG if the image ID still belongs to an active profile. |
@@ -59,6 +59,7 @@ Voice counts are confirmed voice-space membership counts across the public space
 | GET /conversations | Returns private summaries, unread counts, participants, and read progress for the authenticated user. |
 | POST /conversations | Starts a direct conversation with an accepted friend or creates a private group from accepted friends. |
 | POST /conversations/:id/read | Marks the supplied message ID and earlier messages read for the authenticated user. |
+| PATCH /conversations/:id/notifications | Sets `{ muted: boolean }` on the current member's receipt. Returns the effective mute setting. |
 | PATCH /conversations/:id/members | The owner adds or removes a member. Any group member can leave. |
 
 Private conversations use the existing authenticated room history, message-editing, and reaction APIs. Private rooms and conversations require authorization before returning room details. Public discovery excludes both.

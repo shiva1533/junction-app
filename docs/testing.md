@@ -15,7 +15,7 @@ Set TEST_MONGODB_URI to a MongoDB server where the test account can create and d
 
 For the native Chromium picker check and the independent-client screen RTP case, use the commands in [screen sharing](screen-sharing.md).
 
-Run `npm run build`, set `TEST_PRODUCT_UI=1`, then run `npm run e2e -- product` to test discovery, account settings, room layouts and inbox screens with fixture API and socket responses. Discovery coverage includes the column breakpoints and collapsible sidebar. Room coverage includes voice consent, the settings popover, private matching entry, tablet and mobile chat, draft and scroll retention, reactions, replies and profile changes. The appearance cases cover photo cropping, light mode, custom accents, chat patterns, notifications and recovery. MongoDB persistence, live WebRTC, native desktop notification delivery and physical mobile behavior require separate checks.
+Run `npm run build`, set `TEST_PRODUCT_UI=1`, then run `npm run e2e -- product` to test discovery, account settings, room layouts and inbox screens with fixture API and socket responses. Coverage includes persistent mobile navigation and history, switching with rejected admission, voice reactions and Raise Hand, in-room message overlays, voice-only exit, and membership cleanup retry. Room layout checks cover 360, 390, 430, 768, 1024 and 1440 pixels. Appearance cases cover photo cropping, light mode, custom accents, chat patterns, notifications and recovery. MongoDB persistence, live WebRTC, native desktop notification delivery and physical mobile behavior require separate checks.
 
 Install Playwright Chromium with npx playwright install chromium. You can set TEST_CHROMIUM_EXECUTABLE to an installed compatible Chromium executable.
 

@@ -18,10 +18,12 @@ export const appearanceSettings = z.object({
 export const notificationSettings = z.object({
   friendRequests: z.boolean(), privateMessages: z.boolean(), groupMessages: z.boolean(),
   junctionActivity: z.boolean(), sound: z.boolean(), desktop: z.boolean(), doNotDisturb: z.boolean(),
+  messagePreviews: z.boolean().optional(),
 }).strict();
 export const defaultAppearance: AppearanceSettings = { mode: 'Dark', accent: 'Sunset', chatBackground: 'Plain', seasonal: false };
 export const defaultNotifications: NotificationSettings = {
   friendRequests: true, privateMessages: true, groupMessages: true, junctionActivity: false, sound: false, desktop: false, doNotDisturb: false,
+  messagePreviews: true,
 };
 export type AppearanceSettings = z.infer<typeof appearanceSettings>;
 export type NotificationSettings = z.infer<typeof notificationSettings>;
@@ -89,7 +91,11 @@ export type Junction = {
   protected?: boolean; theme?: typeof roomThemes[number]; owner?: boolean; canModerate?: boolean;
 };
 export type Conversation = { id: string; kind: 'direct' | 'group'; name: string; avatar: Profile['avatar']; members: Guest[];
-  online?: boolean; owner: boolean; last?: { content: string; createdAt: string }; unread: number; peerRead?: string; blocked?: boolean };
+  online?: boolean; owner: boolean; last?: { content: string; createdAt: string }; unread: number; peerRead?: string; blocked?: boolean; muted?: boolean };
+export type MessageNotice = {
+  id: string; roomId: string; kind: 'privateMessages' | 'groupMessages'; sender: Guest;
+  groupName?: string; preview?: string; createdAt: string;
+};
 export type Message = {
   id: string; roomId: string; sender: Guest; clientMessageId: string; content: string;
   replyTo: { id: string; nickname: string; content: string } | null;
@@ -98,6 +104,9 @@ export type Message = {
 export type History = { messages: Message[]; nextCursor: string | null; generation: number };
 export const voiceJoin = roomInput.extend({ directConsent: z.boolean(), matchId: guestIdentifier.optional(), screenCapable: z.boolean().optional() }).strict();
 export const voiceMember = z.object({ peerId: guestIdentifier }).strict();
+export const quickEmojis = ['❤️', '😂', '🔥', '👏', '😍', '👍', '😮', '🎉', '😢', '🙌'] as const;
+export const quickReactionInput = voiceMember.extend({ emoji: z.enum(quickEmojis), eventId: guestIdentifier });
+export type QuickReaction = { id: string; peerId: string; emoji: typeof quickEmojis[number] };
 export const voiceSignal = z.object({
   peerId: guestIdentifier, target: guestIdentifier, signalId: guestIdentifier,
   signal: z.discriminatedUnion('type', [
@@ -122,6 +131,7 @@ export type MatchState = { status: 'idle' | 'waiting' } |
   { status: 'offered' | 'active'; id: string; guest: Guest; expiresAt: number; accepted?: boolean };
 type VoiceAck<T> = (response: Ack<T>) => void;
 export type ClientEvents = {
+  'room:quick-reaction': (input: z.infer<typeof quickReactionInput>, ack: VoiceAck<null>) => void;
   'webrtc:join': (input: z.infer<typeof voiceJoin>, ack: VoiceAck<VoiceSnapshot>) => void;
   'webrtc:ready': (input: z.infer<typeof voiceMember>, ack: VoiceAck<VoiceSnapshot>) => void;
   'webrtc:leave': (input: z.infer<typeof voiceMember>, ack: VoiceAck<null>) => void;
@@ -143,10 +153,11 @@ export type ClientEvents = {
   'chat:typing': (input: z.infer<typeof roomInput> & { typing: boolean }, ack: (response: Ack<null>) => void) => void;
 };
 export type ServerEvents = {
+  'room:quick-reaction': (reaction: QuickReaction) => void;
   'social:updated': () => void;
   'profile:updated': (profile: Guest) => void;
   'account:updated': () => void;
-  'notification:message': (event: { id: string; kind: 'privateMessages' | 'groupMessages' }) => void;
+  'notification:message': (event: MessageNotice) => void;
   'social:friend-request': (event: { guestId: string }) => void;
   'social:friend-accepted': (event: { guestId: string }) => void;
   'conversation:changed': (event: { roomId: string }) => void;

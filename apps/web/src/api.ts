@@ -1,5 +1,6 @@
 import type { OwnProfile, Profile, Session } from '@junction/shared';
 import { create } from 'zustand';
+import { leavePending, reconcileRoomLeaves } from './room-exits';
 
 const base = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '');
 export const socketUrl = base || undefined;
@@ -63,12 +64,23 @@ export async function authorized<T>(path: string, method = 'GET', body?: unknown
   let session = identity.getState().session;
   if (!session || session.expiresAt - Date.now() < 10_000) session = await refresh();
   if (!session) throw new RequestError(401, 'SESSION_REQUIRED', 'Create a guest identity to continue.');
-  try { return await request<T>(path, method, body, session.accessToken); }
+  async function authenticated(current: Session) {
+    const join = method === 'POST' ? /^\/junctions\/([a-z][a-z0-9-]{1,39})\/join$/.exec(path)?.[1] : undefined;
+    const cleanup = reconcileRoomLeaves(current, id => request('/junctions/' + id + '/leave', 'POST', {}, current.accessToken));
+    if (join && leavePending(current.guest.guestId, join)) {
+      await cleanup;
+      if (leavePending(current.guest.guestId, join)) {
+        throw new RequestError(503, 'ROOM_EXIT_PENDING', 'Your previous room exit is still syncing. Retry joining when the connection is back.');
+      }
+    }
+    return request<T>(path, method, body, current.accessToken);
+  }
+  try { return await authenticated(session); }
   catch (error) {
     if (!(error instanceof RequestError) || error.status !== 401) throw error;
     const recovered = await refresh();
     if (!recovered) throw error;
-    return request<T>(path, method, body, recovered.accessToken);
+    return authenticated(recovered);
   }
 }
 

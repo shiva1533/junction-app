@@ -15,7 +15,7 @@ import { Guests, Junctions, RoomBans } from './models.js';
 import { MemoryPresence } from './presence.js';
 import { realtime } from './realtime.js';
 import { socialRouter } from './social.js';
-import { changeMessage, findRoom, history, leaveRoom, requireMembership, sendMessage, toggleReaction } from './rooms.js';
+import { changeMessage, findRoom, history, requireMembership, sendMessage, toggleReaction } from './rooms.js';
 import { iceSettings } from './ice.js';
 import { moderationRouter, requireVoiceAccess } from './moderation.js';
 import { customRooms } from './custom-rooms.js';
@@ -158,8 +158,7 @@ export function createApp(moderators?: ReadonlySet<string>) {
   api.post('/junctions/:id/leave', secureLimiter, async (req, res) => {
     const { guest } = await authRequest(req);
     const roomId = routeRoom(req);
-    await leaveRoom(roomId, guest.guestId);
-    await rt.removeMembership(roomId, guest);
+    await rt.leave(roomId, guest);
     res.json(null);
   });
   api.get('/junctions/:id/messages', async (req, res) => {

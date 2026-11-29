@@ -54,12 +54,16 @@ export function Skeleton() { return <div role="status" aria-label="Loading Junct
 export function Toast({ text, close }: { text: string; close: () => void }) {
   return <div className="toast glass-popover" role="status">{text}<Button aria-label="Dismiss" onClick={close}><X size={16}/></Button></div>;
 }
-export function Dialog({ title, close, children, className = '' }: { title: string; close: () => void; children: ReactNode; className?: string }) {
+export function Dialog({ title, close, children, className = '', embedded = false }: {
+  title: string; close: () => void; children: ReactNode; className?: string; embedded?: boolean;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  useEffect(() => { ref.current?.showModal(); }, []);
+  useEffect(() => { ref.current?.showModal(); }, [embedded]);
+  const header = <div className="dialog-top"><h2 id={titleId}>{title}</h2><Button aria-label="Close" onClick={close}><X size={19}/></Button></div>;
+  if (embedded) return <section className={'section-panel glass-panel ' + className} aria-labelledby={titleId}>{header}{children}</section>;
   return <dialog ref={ref} className={'glass-modal ' + className} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); close(); }}>
-    <div className="dialog-top"><h2 id={titleId}>{title}</h2><Button aria-label="Close" onClick={close}><X size={19}/></Button></div>
+    {header}
     {children}
   </dialog>;
 }

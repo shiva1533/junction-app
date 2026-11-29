@@ -1,12 +1,12 @@
 import type { Server as HttpServer } from 'node:http';
 import { Server } from 'socket.io';
 import { z } from 'zod';
-import { guestIdentifier, roomInput, screenIdInput, screenStartedInput, sendInput, reactionInput, voiceJoin, voiceMember, voiceSignal, type Ack, type ClientEvents, type ServerEvents, type Guest } from '@junction/shared';
+import { defaultNotifications, guestIdentifier, roomInput, screenIdInput, screenStartedInput, sendInput, reactionInput, quickReactionInput, voiceJoin, voiceMember, voiceSignal, type Ack, type ClientEvents, type ServerEvents, type Guest } from '@junction/shared';
 import { authenticate, livingRelationship } from './auth.js';
 import { config, log, origins } from './config.js';
 import { AppError, forbidden, problem } from './errors.js';
 import { type PresenceService } from './presence.js';
-import { joinRoom, requireMembership, sendMessage, toggleReaction } from './rooms.js';
+import { joinRoom, leaveRoom, requireMembership, sendMessage, toggleReaction } from './rooms.js';
 import { createVoice } from './voice.js';
 import { createMatching } from './matching.js';
 import { requireVoice } from './ice.js';
@@ -14,7 +14,7 @@ import { blockedGuests } from './social.js';
 import { requireVoiceAccess } from './moderation.js';
 import { createRetention } from './retention.js';
 import { isConversation } from './room-access.js';
-import { Friendships, Junctions } from './models.js';
+import { Friendships, Guests, Junctions, Memberships } from './models.js';
 import { requireFriend } from './conversations.js';
 
 export const channel = (roomId: string) => 'room:' + roomId;
@@ -55,8 +55,10 @@ export function realtime(server: HttpServer, presence: PresenceService) {
   const voice = createVoice({
     peers: config.WEBRTC_MAX_PEERS_PER_ROOM, spaces: config.WEBRTC_MAX_SPACES_PER_JUNCTION,
     total: config.WEBRTC_MAX_PARTICIPANTS, timeoutMs: config.WEBRTC_CONNECTION_TIMEOUT_MS,
+    reactionCooldownMs: config.WEBRTC_REACTION_COOLDOWN_MS,
   }, {
     snapshot: (id, state) => io.to(id).emit('webrtc:peers', state),
+    reaction: (id, event) => io.to(id).emit('room:quick-reaction', event),
     revoked: (id, state) => io.to(id).emit('webrtc:revoked', state),
   });
   const matching = createMatching((id, state) => io.to(id).emit('match:state', state), voice.endMatch);
@@ -97,16 +99,26 @@ export function realtime(server: HttpServer, presence: PresenceService) {
       for (const room of rooms) if (room.memberIds?.length) changed(room.slug, room.memberIds);
     }).catch(() => log.warn('Profile refresh notification failed'));
   };
-  const removeMembership = async (roomId: string, guest: Guest) => {
+  const detachMembership = async (roomId: string, guest: Guest) => {
     reservations.get(roomId)?.delete(guest.guestId);
-    matching.leaveRoom(guest.guestId, roomId);
-    voice.revoke(guest.guestId, roomId, 'You left this Junction.');
     const sockets = await io.in(userChannel(guest.guestId)).fetchSockets();
     let changed = false;
     for (const socket of sockets) {
       await socket.leave(channel(roomId));
       changed = presence.leave(socket.id, roomId) || changed;
     }
+    matching.leaveRoom(guest.guestId, roomId);
+    voice.revoke(guest.guestId, roomId, 'You left this Junction.');
+    return changed;
+  };
+  const removeMembership = async (roomId: string, guest: Guest) => {
+    if (await detachMembership(roomId, guest)) await departed(roomId, guest);
+  };
+  const leave = async (roomId: string, guest: Guest) => {
+    const changed = await retention.run(roomId, async () => {
+      await leaveRoom(roomId, guest.guestId);
+      return detachMembership(roomId, guest);
+    });
     if (changed) await departed(roomId, guest);
   };
   async function eject(roomId: string, guest: Guest) {
@@ -115,12 +127,27 @@ export function realtime(server: HttpServer, presence: PresenceService) {
   }
   const changed = (roomId: string, ids: string[]) => io.to(ids.map(userChannel)).emit('conversation:changed', { roomId });
   async function notifyConversation(roomId: string, message?: Parameters<ServerEvents['message:new']>[0]) {
-    const room = await Junctions.findOne({ slug: roomId, isActive: true, kind: { $in: ['direct', 'group'] } }).select('kind memberIds').lean();
+    const room = await Junctions.findOne({ slug: roomId, isActive: true, kind: { $in: ['direct', 'group'] } }).select('kind name memberIds').lean();
     if (!room?.memberIds?.length) return;
     changed(roomId, room.memberIds);
-    if (message) await Promise.all(room.memberIds.filter(id => id !== message.sender.guestId).map(async id => {
+    if (!message) return;
+    const recipients = room.memberIds.filter(id => id !== message.sender.guestId);
+    const kind = room.kind === 'group' ? 'groupMessages' : 'privateMessages';
+    const [accounts, receipts] = await Promise.all([
+      Guests.find({ guestId: { $in: recipients }, sessionStatus: 'active' }).select('guestId notifications').lean(),
+      Memberships.find({ roomId, userId: { $in: recipients } }).select('userId muted lastReadId').lean(),
+    ]);
+    const receiptByUser = new Map(receipts.map(receipt => [receipt.userId, receipt]));
+    await Promise.all(accounts.map(async account => {
+      const id = account.guestId;
+      const receipt = receiptByUser.get(id);
+      const settings = { ...defaultNotifications, ...account.notifications };
+      if (settings.doNotDisturb || !settings[kind] || receipt?.muted || (receipt?.lastReadId ?? '') >= message.id) return;
       try { await requireMembership(roomId, id); } catch { return; }
-      io.to(userChannel(id)).emit('notification:message', { id: message.id, kind: room.kind === 'group' ? 'groupMessages' : 'privateMessages' });
+      io.to(userChannel(id)).emit('notification:message', { id: message.id, roomId, kind, sender: message.sender,
+        createdAt: message.createdAt, ...(kind === 'groupMessages' ? { groupName: room.name } : {}),
+        ...(settings.messagePreviews ? { preview: [...message.content].slice(0, 140).join('') } : {}),
+      });
     }));
   }
   const publish = async (event: 'message:new' | 'message:reaction' | 'message:updated', message: Parameters<ServerEvents['message:new']>[0]) => {
@@ -261,6 +288,12 @@ export function realtime(server: HttpServer, presence: PresenceService) {
       voice.update(socket.id, peerId, { microphone: on });
       return null;
     });
+    listen('room:quick-reaction', quickReactionInput, 12, async (input, guest) => {
+      const member = voice.own(socket.id, input.peerId);
+      await permit(member.roomId, guest);
+      voice.react(socket.id, input);
+      return null;
+    });
     listen('webrtc:hand', voiceMember.extend({ up: z.boolean() }), 10, async ({ peerId, up }) => {
       voice.update(socket.id, peerId, { hand: up });
       return null;
@@ -353,7 +386,7 @@ export function realtime(server: HttpServer, presence: PresenceService) {
     });
   });
   return {
-    io, broadcast, removeMembership, eject, admit, changed, updateProfile, accountUpdated, countVoice: voice.count, paired: matching.paired, retention,
+    io, broadcast, removeMembership, leave, eject, admit, changed, updateProfile, accountUpdated, countVoice: voice.count, paired: matching.paired, retention,
     occupied: (roomId: string) => {
       const ids = new Set(presence.participants(roomId).map(person => person.guestId));
       for (const [id, until] of reservations.get(roomId) ?? []) if (until > Date.now()) ids.add(id);

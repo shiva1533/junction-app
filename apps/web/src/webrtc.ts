@@ -15,7 +15,7 @@ type Peer = {
 export type VoiceMetrics = { sentBytes: number; receivedBytes: number; sentPackets: number; receivedPackets: number; rttMs: number | null; screenKbps: number | null };
 export type ScreenView = { id: string; sharer: VoicePeer; video?: MediaStreamTrack; audio?: MediaStreamTrack; audioActive: boolean; local: boolean };
 export type MeshState = {
-  space: number; people: PeerView[]; playback: boolean; microphone: boolean; hand: boolean; speaking: boolean;
+  ownPeerId: string; space: number; people: PeerView[]; playback: boolean; microphone: boolean; hand: boolean; speaking: boolean;
   connection: 'Listening' | 'Connecting' | 'Connected' | 'Reconnecting' | 'Connection failed';
   metrics: VoiceMetrics;
   capture: ScreenCaptureView; screen?: ScreenView;
@@ -94,7 +94,7 @@ export class VoiceMesh {
       id: active.shareId, sharer, local: sharer.peerId === this.ownId, video: sharer.peerId === this.ownId ? capture.video : remote?.incomingVideo,
       audio: active.audio ? remote?.incomingDisplayAudio : undefined, audioActive: active.audio,
     } : undefined;
-    this.update({ space: this.space, people, connection, playback: this.playbackBlocked.size === 0, capture, screen,
+    this.update({ ownPeerId: this.ownId, space: this.space, people, connection, playback: this.playbackBlocked.size === 0, capture, screen,
       microphone: this.track?.readyState === 'live' && this.track.enabled, hand: this.hand,
       speaking: this.speaking && !!this.track?.enabled, metrics: this.metrics });
   }

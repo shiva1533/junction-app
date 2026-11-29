@@ -1,15 +1,17 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useNavigate } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { ChevronDown, Clock3, Compass, DoorOpen, MessageCircle, PanelLeftClose, PanelLeftOpen, Plus, Search, Shuffle, Users, X } from 'lucide-react';
-import type { Conversation, FriendsPage, Junction, OwnProfile } from '@junction/shared';
+import type { Junction, OwnProfile } from '@junction/shared';
 import { applyOwnProfile, authorized, errorText, identity, logout, request } from './api';
 import { clearFriendNotice, openSettings } from './account-preferences';
 import { Avatar, Button, Dialog, Empty, Input, JunctionCard, Logo, Notice, ProfileDialog, Skeleton, Spinner } from './ui';
 import { ProfileCard } from './profile-card';
+import { NavigationCount, useMobileLayout, useNavigationCounts } from './mobile-navigation';
 import { discoveryRooms, type DiscoverySort, type DiscoveryView } from './discovery-ranking';
 
-type Catalog = { rooms: Junction[]; online: number; nextCursor?: string | null };
+import { catalogKey, loadCatalog } from './junction-explorer';
+
 type Destination = 'friends' | 'rooms' | 'create' | 'favorites';
 type GuestAction = Destination | { favorite: Junction };
 const views = ['All', 'Trending', 'Recently Active', 'Favorites'] as const;
@@ -17,19 +19,6 @@ const pageSize = 12;
 const FriendsDialog = lazy(() => import('./social').then(module => ({ default: module.FriendsDialog })));
 const CreateRoomDialog = lazy(() => import('./custom-rooms').then(module => ({ default: module.CreateRoomDialog })));
 const MyRooms = lazy(() => import('./custom-rooms').then(module => ({ default: module.MyRooms })));
-
-async function loadCatalog() {
-  const first = await request<Catalog>('/junctions');
-  let cursor = first.nextCursor;
-  const rooms = [...first.rooms];
-  while (cursor) {
-    const next = await request<Catalog>('/junctions?after=' + encodeURIComponent(cursor));
-    rooms.push(...next.rooms);
-    if (next.nextCursor && next.nextCursor <= cursor) throw Error('The Junction directory could not be paged.');
-    cursor = next.nextCursor;
-  }
-  return { rooms, online: first.online };
-}
 
 export function AccountMenu({ guest, fail }: { guest: OwnProfile; fail: (message: string) => void }) {
   const menu = useRef<HTMLDetailsElement>(null);
@@ -81,12 +70,12 @@ export function AccountMenu({ guest, fail }: { guest: OwnProfile; fail: (message
   </>;
 }
 
-function Count({ count, description }: { count?: number; description: string }) {
-  return count ? <span className="discover-count" aria-label={count + ' ' + description}>{count > 99 ? '99+' : count}</span> : null;
-}
-
 export function Discovery({ recovering, recoveryError, retry }: { recovering: boolean; recoveryError: string; retry: () => void }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const mobile = useMobileLayout();
+  const section = new URLSearchParams(location.search).get('section');
+  const primarySection = section === 'rooms' || section === 'friends' ? section : null;
   const cache = useQueryClient();
   const guest = identity(state => state.session?.guest);
   const [search, setSearch] = useState('');
@@ -105,15 +94,8 @@ export function Discovery({ recovering, recoveryError, retry }: { recovering: bo
   const [introDismissed, setIntroDismissed] = useState(() => {
     try { return localStorage.getItem('junction-discovery-intro') === 'dismissed'; } catch { return false; }
   });
-  const result = useQuery({ queryKey: ['discovery', 'catalog'], queryFn: loadCatalog, staleTime: 15_000, refetchInterval: 20_000, retry: false });
-  const friends = useQuery({
-    queryKey: ['social', guest?.guestId, 'pending-count'], enabled: !!guest, staleTime: 20_000, retry: false,
-    queryFn: () => authorized<FriendsPage>('/friends/requests'),
-  });
-  const inbox = useQuery({
-    queryKey: ['conversations', guest?.guestId], enabled: !!guest, staleTime: 20_000, retry: false,
-    queryFn: () => authorized<Conversation[]>('/conversations'),
-  });
+  const result = useQuery({ queryKey: catalogKey, queryFn: loadCatalog, staleTime: 15_000, refetchInterval: 20_000, retry: false });
+  const { pending, unread } = useNavigationCounts(true);
   const all = result.data?.rooms ?? [];
   const favorites = guest ? pendingFavorites ?? guest.favoriteRooms ?? [] : [];
   const activeView = !guest && view === 'Favorites' ? 'All' : view;
@@ -138,12 +120,23 @@ export function Discovery({ recovering, recoveryError, retry }: { recovering: bo
     setLimit(pageSize);
     if (jump) scroll();
   }
+  const sectionTools = guest && primarySection;
+  function closePrimary() {
+    if (location.state?.mobileSection && location.key !== 'default') void navigate(-1);
+    else void navigate('/', { replace: true });
+  }
+
+  useEffect(() => {
+    if (primarySection === 'friends' && guest) clearFriendNotice();
+  }, [primarySection, guest?.guestId]);
+
   function go(destination: Destination, knownGuest = !!guest) {
     if (!knownGuest) { setGate(destination); return; }
     if (destination === 'favorites') { selectView('Favorites', true); return; }
     if (destination === 'friends') clearFriendNotice();
     setOverlay(destination);
   }
+  const closePrimaryIfOpen = () => { if (primarySection) void navigate("/", { replace: true }); };
   function join(room: Junction) {
     if (guest) void navigate('/junction/' + room.slug);
     else setDialog(room);
@@ -172,12 +165,12 @@ export function Discovery({ recovering, recoveryError, retry }: { recovering: bo
     <aside className="discovery-sidebar glass-sidebar glass-navigation">
       <Link className="discover-side-logo" to="/" aria-label="Junction home" onClick={() => { setSearch(''); setKeyword(''); setCategory(''); selectView('All'); window.scrollTo(0, 0); }}><Logo/></Link>
       <nav id="discovery-navigation" aria-label="Discovery navigation">
-        <Button aria-label="Discover" title="Discover" aria-current="page" onClick={() => { setSearch(''); setKeyword(''); setCategory(''); selectView('All', true); }}>
+        <Button aria-label="Discover" title="Discover" aria-current={primarySection ? undefined : "page"} onClick={() => { closePrimaryIfOpen(); setSearch(''); setKeyword(''); setCategory(''); selectView('All', true); }}>
           <Compass size={19}/><span>Discover</span></Button>
         <Link className="button" to="/messages" aria-label="Messages" title="Messages"><MessageCircle size={19}/><span>Messages</span>
-          <Count count={inbox.data?.filter(item => item.unread > 0).length} description="unread conversations"/></Link>
+          <NavigationCount count={unread} description="unread conversations"/></Link>
         <Button aria-label="Friends" title="Friends" disabled={unavailable} onClick={() => go('friends')}><Users size={19}/><span>Friends</span>
-          <Count count={friends.data?.pendingIncoming} description="pending friend requests"/></Button>
+          <NavigationCount count={pending} description="pending friend requests"/></Button>
         <Button aria-label="My Rooms" title="My Rooms" disabled={unavailable} onClick={() => go('rooms')}><DoorOpen size={19}/><span>My Rooms</span></Button>
       </nav>
       <Button className="discover-nav-toggle" aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
@@ -194,6 +187,12 @@ export function Discovery({ recovering, recoveryError, retry }: { recovering: bo
         </div>
       </div></header>
       <main className="discovery">
+        {mobile && primarySection ? <Suspense fallback={<Spinner label="Loading Junction tools"/>}>
+          {sectionTools === 'friends' && <FriendsDialog close={closePrimary} embedded/>}
+          {sectionTools === 'rooms' && <MyRooms close={closePrimary} embedded/>}
+          {!guest && (unavailable ? recoveryError ? <Notice text={recoveryError} retry={retry}/> : <Spinner label="Recovering guest session"/> :
+            <ProfileDialog accountNext="/" close={closePrimary} complete={() => {}}/>)}
+        </Suspense> : <>
         <section className="hero">
           <div className="hero-content">
             <h1>Find your <em>people.</em></h1>
@@ -202,6 +201,7 @@ export function Discovery({ recovering, recoveryError, retry }: { recovering: bo
           <img className="hero-art" src="/cities/hero.svg" alt=""/>
         </section>
         {recoveryError && <Notice text={recoveryError} retry={retry}/>}
+        {location.state?.exitNotice === true && <Notice text="You left the Junction on this device. Server cleanup could not be confirmed. It retries with your next authenticated request."/>}
         {failure && <Notice text={failure}/>}
         {guest && !introDismissed && !guest.recentRooms?.length && <div className="discover-intro">
           <Compass size={20}/><p>Pick a Junction and join the conversation. Your microphone stays off until you turn it on.</p>
@@ -253,9 +253,12 @@ export function Discovery({ recovering, recoveryError, retry }: { recovering: bo
           <h2 id="recent-heading"><Clock3 size={19}/> Recent visits</h2><ul>{recent.map(room => <li key={room.slug}>
             <Link className="button" to={'/junction/' + room.slug}>{room.name}</Link></li>)}</ul>
         </section>}
+        </>}
       </main>
     </div>
     <Suspense fallback={<div className="toast"><Spinner label="Loading Junction tools"/></div>}>
+    {!mobile && sectionTools === 'friends' && <FriendsDialog close={closePrimary}/>}
+    {!mobile && sectionTools === 'rooms' && <MyRooms close={closePrimary}/>}
     {overlay === 'friends' && guest && <FriendsDialog close={() => setOverlay(null)}/>}
     {overlay === 'rooms' && guest && <MyRooms close={() => setOverlay(null)}/>}
     {overlay === 'create' && guest && <CreateRoomDialog close={() => setOverlay(null)} created={id => {

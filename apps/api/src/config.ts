@@ -6,6 +6,7 @@ const configuration = z.object({
   MONGODB_URI: z.string().min(1), JWT_SECRET: z.string().min(32),
   WEB_ORIGINS: z.string().default('http://localhost:5173'),
   WEBRTC_ICE_MODE: z.enum(['all', 'relay', 'disabled']).optional(),
+  WEBRTC_REACTION_COOLDOWN_MS: z.coerce.number().int().min(500).max(10_000).default(1000),
   WEBRTC_STUN_URLS: z.string().default(''),
   WEBRTC_TURN_URLS: z.string().default(''),
   WEBRTC_TURN_SECRET: z.string().optional(),

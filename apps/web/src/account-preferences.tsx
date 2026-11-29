@@ -2,10 +2,11 @@ import { useEffect, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { io } from 'socket.io-client';
 import { create } from 'zustand';
-import { defaultAppearance, defaultNotifications, type NotificationKind, type OwnProfile } from '@junction/shared';
+import { defaultAppearance, defaultNotifications, type Conversation, type NotificationKind, type OwnProfile } from '@junction/shared';
 import { applyOwnProfile, authorized, identity, refresh, socketUrl } from './api';
 import type { ChatSocket } from './chat';
 import { Toast } from './ui';
+import { canReceiveRoomNotice, claimRoomNotice, showRoomNotice } from './room-message-alerts';
 
 const notices = create<{ current: string; friendUnread: boolean }>(() => ({ current: '', friendUnread: false }));
 export type SettingsSection = 'Profile' | 'Appearance' | 'Notifications' | 'Recovery';
@@ -20,6 +21,7 @@ const labels: Record<NotificationKind, string> = {
   groupMessages: 'New group message', junctionActivity: 'Junction activity',
 };
 let audio: AudioContext | undefined;
+let lastSound = 0;
 
 export function enableNotificationSound() {
   if (!window.AudioContext) return;
@@ -39,7 +41,8 @@ export function notify(kind: NotificationKind, id: string, inApp = true) {
   const { sound, desktop } = identity.getState().session?.guest.notifications ?? defaultNotifications;
   if (inApp) notices.setState({ current: labels[kind] });
   if (kind === 'friendRequests') notices.setState({ friendUnread: true });
-  if (!document.hidden && sound && audio?.state === 'running') {
+  if (!document.hidden && sound && audio?.state === 'running' && Date.now() - lastSound >= 5000) {
+    lastSound = Date.now();
     const tone = audio.createOscillator();
     const envelope = audio.createGain();
     const now = audio.currentTime;
@@ -134,7 +137,14 @@ export function AccountPreferences() {
       if (seen.current.has(event.id)) return;
       if (seen.current.size >= 100) seen.current.delete(seen.current.values().next().value!);
       seen.current.add(event.id);
-      notify(event.kind, event.id);
+      if (document.hidden) { notify(event.kind, event.id, false); return; }
+      const visible = () => identity.getState().session?.guest.guestId === guestId && notificationsAllowed(event.kind) &&
+        canReceiveRoomNotice(event, guestId) && !cache.getQueryData<Conversation[]>(['conversations', guestId])?.some(
+          conversation => conversation.id === event.roomId && (conversation.muted || conversation.blocked));
+      if (!visible()) return;
+      void claimRoomNotice(guestId, event.id).then(claimed => {
+        if (claimed && visible() && showRoomNotice(event)) notify(event.kind, event.id, false);
+      });
     });
     socket.on('connect_error', error => { if (error.message === 'SESSION_REQUIRED') void refresh().catch(() => {}); });
     socket.on('disconnect', reason => {

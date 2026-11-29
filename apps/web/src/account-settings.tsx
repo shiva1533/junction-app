@@ -249,6 +249,7 @@ function Appearance({ user, onDirty, save }: { user: OwnProfile; onDirty: Dirty;
 const notificationLabels = {
   friendRequests: 'Friend requests', privateMessages: 'Private messages', groupMessages: 'Group messages',
   junctionActivity: 'Junction activity', sound: 'Notification sounds', desktop: 'Desktop notifications', doNotDisturb: 'Do Not Disturb',
+  messagePreviews: 'Text previews in Junction alerts',
 } satisfies Record<keyof NotificationSettings, string>;
 
 function Notifications({ user, onDirty, save }: { user: OwnProfile; onDirty: Dirty; save: (user: OwnProfile) => void }) {

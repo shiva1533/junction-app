@@ -91,7 +91,7 @@ export function CreateRoomDialog({ close, created }: { close: () => void; create
   </Dialog>;
 }
 
-export function MyRooms({ close }: { close: () => void }) {
+export function MyRooms({ close, embedded }: { close: () => void; embedded?: boolean }) {
   const own = identity(state => state.session?.guest.guestId);
   const cache = useQueryClient();
   const rooms = useQuery({ queryKey: ['my-rooms', own], queryFn: () => authorized<{
@@ -107,7 +107,7 @@ export function MyRooms({ close }: { close: () => void }) {
     catch (failure) { setError(errorText(failure)); }
     finally { setBusy(false); }
   }
-  return <Dialog title="My rooms" close={close} className="managed-rooms">
+  return <Dialog title="My rooms" close={close} className="managed-rooms" embedded={embedded}>
     {rooms.isPending && <Spinner label="Loading rooms"/>}
     {rooms.error && <Notice text={errorText(rooms.error)} retry={() => void rooms.refetch()}/>}
     {error && <Notice text={error}/>}

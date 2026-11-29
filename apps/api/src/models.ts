@@ -63,6 +63,7 @@ const membership = new Schema({
   joinedAt: { type: Date, required: true }, lastActiveAt: { type: Date, required: true },
   leftAt: { type: Date, default: null },
   lastReadId: String,
+  muted: Boolean,
 }, base);
 membership.index({ roomId: 1, userId: 1 }, { unique: true });
 membership.index({ userId: 1, status: 1 });

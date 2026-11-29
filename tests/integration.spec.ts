@@ -345,7 +345,10 @@ describe.skipIf(!database)('real MongoDB REST and Socket.IO', () => {
     const sent = await a.timeout(3000).emitWithAck('message:send', { roomId: direct, clientMessageId: randomUUID(), content: 'Private hello' });
     if (!sent.ok) throw Error(sent.error.message);
     expect(await delivered).toMatchObject({ content: 'Private hello' });
-    expect(await notified).toEqual({ id: sent.data.id, kind: 'privateMessages' });
+    expect(await notified).toMatchObject({
+      id: sent.data.id, roomId: direct, kind: 'privateMessages', createdAt: sent.data.createdAt,
+      sender: { guestId: alice.guest.guestId }, preview: 'Private hello',
+    });
     const inbox = await http.get(prefix + '/conversations').set(bearer(bob)).expect(200);
     expect(inbox.body).toEqual(expect.arrayContaining([expect.objectContaining({ id: direct, unread: 1 })]));
     await http.post(prefix + '/conversations/' + direct + '/read').set(bearer(bob)).send({ messageId: sent.data.id }).expect(200);
@@ -358,6 +361,21 @@ describe.skipIf(!database)('real MongoDB REST and Socket.IO', () => {
     if (offered.status !== 'offered') throw Error('Call was not offered.');
     expect(await b.timeout(3000).emitWithAck('match:accept', { id: offered.id, directConsent: true })).toMatchObject({ ok: true });
     expect(await a.timeout(3000).emitWithAck('webrtc:join', { roomId: direct, directConsent: true, matchId: offered.id })).toMatchObject({ ok: true });
+    const groupNotifications = prefix + '/conversations/' + group + '/notifications';
+    await http.patch(groupNotifications).set(bearer(outsider)).send({ muted: true }).expect(404);
+    expect((await http.patch(groupNotifications).set(bearer(bob)).send({ muted: true }).expect(200)).body).toEqual({ muted: true });
+    expect((await http.get(prefix + '/conversations').set(bearer(bob)).expect(200)).body)
+      .toEqual(expect.arrayContaining([expect.objectContaining({ id: group, muted: true })]));
+    await http.patch(groupNotifications).set(bearer(bob)).send({ muted: false }).expect(200);
+    await http.patch(prefix + '/account/notifications').set(bearer(bob)).send({ messagePreviews: false }).expect(200);
+    expect(await a.timeout(3000).emitWithAck('room:join', { roomId: group })).toMatchObject({ ok: true });
+    const groupNotice = new Promise<Parameters<ServerEvents['notification:message']>[0]>(resolve => b.once('notification:message', resolve));
+    expect(await a.timeout(3000).emitWithAck('message:send', {
+      roomId: group, clientMessageId: randomUUID(), content: 'Keep this preview private',
+    })).toMatchObject({ ok: true });
+    const notice = await groupNotice;
+    expect(notice).toMatchObject({ roomId: group, kind: 'groupMessages', groupName: 'Coffee Group' });
+    expect(notice).not.toHaveProperty('preview');
     await http.patch(prefix + '/conversations/' + group + '/members').set(bearer(alice))
       .send({ action: 'remove', guestId: bob.guest.guestId }).expect(200);
     await http.get(prefix + '/junctions/' + group + '/messages').set(bearer(bob)).expect(404);

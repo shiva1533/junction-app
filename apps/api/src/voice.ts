@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Guest, VoicePeer, VoiceSnapshot, voiceSignal } from '@junction/shared';
+import type { Guest, VoicePeer, VoiceSnapshot, QuickReaction, quickReactionInput, voiceSignal } from '@junction/shared';
 import type { z } from 'zod';
 import { AppError, forbidden } from './errors.js';
 
@@ -11,13 +11,16 @@ type Member = {
 type Delivery = {
   snapshot: (socketId: string, state: VoiceSnapshot) => void;
   revoked: (socketId: string, state: { peerId: string; message: string }) => void;
+  reaction?: (socketId: string, reaction: QuickReaction) => void;
 };
 
-export function createVoice(limits: { peers: number; spaces: number; total: number; timeoutMs: number }, send: Delivery) {
+export function createVoice(limits: { peers: number; spaces: number; total: number; timeoutMs: number; reactionCooldownMs?: number }, send: Delivery) {
   const sockets = new Map<string, Member>();
   const guests = new Map<string, Member>();
   const peers = new Map<string, Member>();
   const blocked = new Set<string>();
+  const reactions = new Map<string, { time: number; events: Map<string, number> }>();
+  let nextReactionSweep = 0;
   const key = (a: string, b: string) => [a, b].sort().join(':');
   const sameSpace = (a: Member, b: Member) => a.matchId || b.matchId
     ? !!a.matchId && a.matchId === b.matchId
@@ -84,6 +87,26 @@ export function createVoice(limits: { peers: number; spaces: number; total: numb
   }
   return {
     join, remove, own,
+    react(socketId: string, input: z.infer<typeof quickReactionInput>) {
+      const member = own(socketId, input.peerId);
+      if (!member.ready) throw forbidden();
+      const now = Date.now();
+      if (now >= nextReactionSweep) {
+        for (const [guestId, entry] of reactions) if (now - entry.time >= 10_000) reactions.delete(guestId);
+        nextReactionSweep = now + 10_000;
+      }
+      const entry = reactions.get(member.peer.guestId) ?? { time: -Infinity, events: new Map<string, number>() };
+      for (const [id, time] of entry.events) if (now - time >= 10_000) entry.events.delete(id);
+      if (entry.events.has(input.eventId)) return;
+      if (now - entry.time < (limits.reactionCooldownMs ?? 1000) || entry.events.size >= 5) {
+        throw new AppError(429, 'REACTION_COOLDOWN', 'Give it a moment before reacting again.');
+      }
+      entry.time = now;
+      entry.events.set(input.eventId, now);
+      reactions.set(member.peer.guestId, entry);
+      const reaction = { id: randomUUID(), peerId: member.peer.peerId, emoji: input.emoji };
+      for (const other of sockets.values()) if (other.ready && canPair(member, other)) send.reaction?.(other.socketId, reaction);
+    },
     endMatch(socketId: string, matchId: string) {
       if (sockets.get(socketId)?.matchId === matchId) remove(socketId);
     },

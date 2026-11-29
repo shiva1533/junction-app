@@ -36,7 +36,7 @@ export default function MessagesPage({ recovering, recoveryError, retry }: { rec
     <aside className="inbox-list glass-sidebar">
       <Link to="/" aria-label="Junction home"><Logo/></Link>
       <div className="panel-heading"><h1>Messages</h1>{guest && <div className="settings-options">
-        <Button onClick={() => { clearFriendNotice(); setDialog('friends'); }}><Users size={17}/> Friends {socialUnread && <i className="live-dot" aria-label="Unread friend updates"/>}</Button>
+        <Button className="inbox-friends" onClick={() => { clearFriendNotice(); setDialog('friends'); }}><Users size={17}/> Friends {socialUnread && <i className="live-dot" aria-label="Unread friend updates"/>}</Button>
         <AccountMenu guest={guest} fail={setAccountError}/></div>}</div>
       {accountError && <Notice text={accountError}/>}
       {recovering && <Spinner label="Recovering session"/>}
@@ -77,13 +77,26 @@ export default function MessagesPage({ recovering, recoveryError, retry }: { rec
   </main>;
 }
 
-function ConversationPanel({ guest, conversation }: { guest: OwnProfile; conversation: Conversation }) {
+export function ConversationOverlay({ guest, id, close }: { guest: OwnProfile; id: string; close: () => void }) {
+  const conversations = useQuery({ queryKey: ['conversations', guest.guestId],
+    queryFn: () => authorized<Conversation[]>('/conversations'), staleTime: 20_000 });
+  const conversation = conversations.data?.find(item => item.id === id);
+  return <Dialog title="Messages" className="room-message-dialog" close={close}>
+    {conversation ? <ConversationPanel guest={guest} conversation={conversation} close={close}/> :
+      conversations.isPending ? <Spinner label="Loading conversation"/> :
+      conversations.isError ? <Notice text={errorText(conversations.error)} retry={() => void conversations.refetch()}/> :
+      <Empty>This conversation is unavailable.</Empty>}
+  </Dialog>;
+}
+
+function ConversationPanel({ guest, conversation, close }: { guest: OwnProfile; conversation: Conversation; close?: () => void }) {
   const chat = useChat(conversation.id, !conversation.blocked);
   const [manage, setManage] = useState(false);
   const [person, setPerson] = useState<Guest | null>(null);
   const [error, setError] = useState('');
   const [leaving, setLeaving] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const [muting, setMuting] = useState(false);
   const read = useRef('');
   const navigate = useNavigate();
   const cache = useQueryClient();
@@ -100,24 +113,35 @@ function ConversationPanel({ guest, conversation }: { guest: OwnProfile; convers
     try {
       await authorized('/conversations/' + conversation.id + '/members', 'PATCH', { action: 'leave' });
       await cache.invalidateQueries({ queryKey: ['conversations', guest.guestId] });
-      void navigate('/messages');
+      if (close) close();
+      else void navigate('/messages');
     } catch (failure) { setError(errorText(failure)); }
     finally { setLeaving(false); }
   }
+  async function toggleMute() {
+    setMuting(true); setError('');
+    try {
+      await authorized('/conversations/' + conversation.id + '/notifications', 'PATCH', { muted: !conversation.muted });
+      await cache.invalidateQueries({ queryKey: ['conversations', guest.guestId] });
+    } catch (failure) { setError(errorText(failure)); }
+    finally { setMuting(false); }
+  }
   return <section className="inbox-thread glass-panel">
     <header className="inbox-thread-header">
-      <Link className="button" to="/messages" aria-label="Back to conversations"><ArrowLeft size={18}/></Link>
+      {!close && <Link className="button" to="/messages" aria-label="Back to conversations"><ArrowLeft size={18}/></Link>}
       <Avatar avatar={conversation.avatar} photo={conversation.kind === 'direct' ? members[0]?.photo : undefined}/><div><h2>{conversation.name}</h2>
         <small>{conversation.kind === 'group' ? conversation.members.length + ' members' :
           conversation.online === undefined ? 'Private conversation' : conversation.online ? 'Online' : 'Offline'}</small></div>
       {conversation.kind === 'direct' && members[0] && <Button onClick={() => setPerson(members[0])}>Profile</Button>}
       {conversation.kind === 'group' && <Button onClick={() => setManage(true)}>Members</Button>}
-      <div className="thread-settings"><AccountMenu guest={guest} fail={setError}/></div>
+      {!conversation.blocked && <Button disabled={muting} onClick={() => void toggleMute()}>
+        {conversation.muted ? 'Unmute conversation' : 'Mute conversation'}</Button>}
+      {!close && <div className="thread-settings"><AccountMenu guest={guest} fail={setError}/></div>}
     </header>
     {error && <Notice text={error}/>}
     {conversation.blocked ? <Notice text="A block prevents you from opening this group. You can leave it from Members."/> :
       chat.removed ? <Notice text="You no longer have access to this conversation."/> : <>
-      {conversation.kind === 'direct' && <Suspense fallback={<Spinner label="Loading voice call"/>}>
+      {!close && conversation.kind === 'direct' && <Suspense fallback={<Spinner label="Loading voice call"/>}>
         <Voice directCall roomId={conversation.id} guest={guest} socket={chat.voiceSocket} openProfile={setPerson}/>
       </Suspense>}
       <ChatPanel chat={chat} roomId={conversation.id} peerRead={conversation.peerRead} groupChat={conversation.kind === 'group'} onRead={mark}/>

@@ -9,7 +9,7 @@ import { pairKey } from './friendship-state.js';
 import { Friendships, Guests, Junctions, Memberships, Messages } from './models.js';
 import type { PresenceService } from './presence.js';
 import type { realtime } from './realtime.js';
-import { conversationKinds, roomUnavailable } from './room-access.js';
+import { conversationKinds, isConversation, roomUnavailable } from './room-access.js';
 import { requireMembership } from './rooms.js';
 import { blockedGuests } from './social.js';
 
@@ -44,16 +44,17 @@ export function conversations(rt: ReturnType<typeof realtime>, presence: Presenc
       sessionStatus: 'active', ...livingIdentity() }).lean();
     const people = new Map(members.map(person => [person.guestId, person]));
     const receipts = await Memberships.find({ roomId: { $in: accessible.map(room => room.slug) },
-      userId: { $in: [...people.keys()] } }).select('roomId userId lastReadId').lean();
-    const progress = new Map(receipts.map(receipt => [receipt.roomId + ':' + receipt.userId, receipt.lastReadId]));
+      userId: { $in: [...new Set([own, ...people.keys()])] } }).select('roomId userId lastReadId muted').lean();
+    const progress = new Map(receipts.map(receipt => [receipt.roomId + ':' + receipt.userId, receipt]));
     const result = await Promise.all(accessible.map(async (room): Promise<Conversation | null> => {
       const ids = room.memberIds ?? [];
       const other = ids.find(id => id !== own);
       const peer = other ? people.get(other) : undefined;
       const direct = room.kind === 'direct';
       if (direct && !peer) return null;
-      const lastRead = progress.get(room.slug + ':' + own);
-      const peerProgress = ids.filter(id => id !== own && people.has(id)).map(id => progress.get(room.slug + ':' + id) ?? '');
+      const ownReceipt = progress.get(room.slug + ':' + own);
+      const lastRead = ownReceipt?.lastReadId;
+      const peerProgress = ids.filter(id => id !== own && people.has(id)).map(id => progress.get(room.slug + ':' + id)?.lastReadId ?? '');
       const peerRead = peerProgress.length && peerProgress.every(Boolean) ? peerProgress.sort()[0] : undefined;
       const [last, unread] = await Promise.all([
         Messages.findOne({ roomId: room.slug, isDeleted: false }).sort({ _id: -1 }).select('content createdAt').lean(),
@@ -65,7 +66,7 @@ export function conversations(rt: ReturnType<typeof realtime>, presence: Presenc
         online: direct && peer?.sharePresence ? presence.isOnline(peer.guestId) : undefined,
         members: ids.flatMap(id => { const profile = people.get(id); return profile ? [publicGuest(profile)] : []; }),
         last: last ? { content: last.content, createdAt: last.createdAt.toISOString() } : undefined, unread,
-        peerRead,
+        peerRead, muted: !!ownReceipt?.muted,
       };
     }));
     const blockedGroups: Conversation[] = rows.filter(room => room.kind === 'group' && room.memberIds?.some(id => denied.has(id)))
@@ -122,6 +123,20 @@ export function conversations(rt: ReturnType<typeof realtime>, presence: Presenc
       if (receipt.modifiedCount || receipt.upsertedCount) rt.changed(roomId, room.memberIds);
     });
     res.json(null);
+  });
+  router.patch('/conversations/:id/notifications', async (req, res) => {
+    const own: string = res.locals.guest.guestId;
+    const roomId = roomIdInput.parse(req.params.id);
+    const { muted } = z.object({ muted: z.boolean() }).strict().parse(req.body);
+    await rt.retention.run(roomId, async () => {
+      if (!isConversation(await requireMembership(roomId, own))) throw roomUnavailable();
+      const now = new Date();
+      await Memberships.updateOne({ roomId, userId: own }, {
+        $set: { muted }, $setOnInsert: { status: 'joined', joinedAt: now, lastActiveAt: now },
+      }, { upsert: true });
+    });
+    rt.changed(roomId, [own]);
+    res.json({ muted });
   });
   router.patch('/conversations/:id/members', async (req, res) => {
     const own: string = res.locals.guest.guestId;

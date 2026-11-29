@@ -23,6 +23,7 @@ The client supplies `auth.token` on handshake. Client payloads use the Junction 
 | webrtc:signal | Both | Client sends peerId, target, signalId and offer, answer or candidate. Server derives from and sends to the addressed socket. |
 | webrtc:mic | Client to server | Sets on/off metadata for the caller's confirmed peerId. |
 | webrtc:hand | Client to server | Sets raised-hand metadata for the caller's confirmed peerId. |
+| room:quick-reaction | Both | Client sends its socket-owned `peerId`, a supported `emoji` and a UUID `eventId`. The server derives the room, space and sender and delivers `{ id, peerId, emoji }` to eligible, ready peers in the same voice space. Reactions expire locally and are held only in memory for rate limiting and deduplication. |
 | screen:request | Client to server | Reserves the single display slot for a ready, authorized, screen-capable peer. Acknowledges a shareId. |
 | screen:started | Client to server | Confirms the matching shareId and whether capture provided a display audio track. |
 | screen:stopped | Client to server | Releases the matching shareId. Safe after cancellation or repeated stop while the peer is still present. |
@@ -37,7 +38,7 @@ The client supplies `auth.token` on handshake. Client payloads use the Junction 
 | profile:updated | Server to the identity and subscribed room peers | Carries current public nickname, avatar and optional profile image. The client can refresh authorized public cards and update visible senders. |
 | account:updated | Server to the identity's sessions | Signals a refetch of authenticated settings. Carries no settings, credentials or session details. |
 | conversation:changed | Server to conversation members | Indicates the conversation ID whose authorized summaries should be refreshed. |
-| notification:message | Server to authorized conversation recipients | Carries message ID and private or group alert kind, without message text. The recipient's browser applies its notification preferences. |
+| notification:message | Server to authorized conversation recipients | Carries message ID, conversation ID, kind, public sender, creation time and group name when applicable. Includes up to 140 characters only if the recipient allows previews. The server applies mute, block, unread and account preferences before delivery. |
 | room:removed | Server to affected sockets | Tells clients to clear local chat and close the room subscription. |
 | call:offer | Client to server | Offers a call to the accepted friend currently subscribed to the same direct conversation. |
 

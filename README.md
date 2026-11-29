@@ -52,3 +52,5 @@ npm run test:presence
 ```
 
 See [testing](docs/testing.md) for MongoDB, browser, physical device, privacy and deployment tests. See [deployment](docs/deployment.md) for settings and [product status](docs/final-improvement-status.md) for implementation and beta checks.
+
+See [mobile navigation and voice-room interactions](docs/mobile-ux-improvements.md) for the shared navigation, Junction Explorer, voice reactions, in-room message alerts and exit flows.
