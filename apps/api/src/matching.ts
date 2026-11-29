@@ -28,10 +28,21 @@ export function createMatching(send: (socketId: string, state: MatchState) => vo
     for (const [index, player] of match.players.entries()) send(player.socketId, {
       status: match.accepted.size === 2 ? 'active' : 'offered',
       id: match.id, guest: match.players[1 - index].guest, expiresAt: match.expiresAt,
+      ...(player.roomId.startsWith('dm-') ? { accepted: match.accepted.has(player.guest.guestId) } : {}),
     });
   }
+  function offer(first: Player, second: Player, accepted: string[] = []) {
+    if (first.guest.guestId === second.guest.guestId || [first, second].some(p => matches.has(p.guest.guestId) || waiting.has(p.guest.guestId))) {
+      throw new AppError(409, 'MATCH_IN_USE', 'A voice session is already open.');
+    }
+    const match: Match = { players: [first, second], id: randomUUID(), accepted: new Set(accepted), expiresAt: Date.now() + 30_000 };
+    match.timer = setTimeout(() => cancel(first.guest.guestId, first.socketId), 30_000);
+    match.timer.unref();
+    for (const member of match.players) matches.set(member.guest.guestId, match);
+    update(match);
+  }
   return {
-    cancel,
+    cancel, offer,
     leaveRoom(guestId: string, roomId: string) {
       const participant = matches.get(guestId)?.players.find(player => player.guest.guestId === guestId) ?? waiting.get(guestId);
       if (participant?.roomId === roomId) cancel(guestId);
@@ -43,6 +54,10 @@ export function createMatching(send: (socketId: string, state: MatchState) => vo
     activeId(guestId: string) {
       const match = matches.get(guestId);
       return match?.accepted.size === 2 ? match.id : undefined;
+    },
+    roomFor(guestId: string, socketId: string, matchId: string) {
+      const match = matches.get(guestId);
+      return match?.id === matchId ? match.players.find(player => player.socketId === socketId)?.roomId : undefined;
     },
     queue(player: Player, blocked: ReadonlySet<string>) {
       const guestId = player.guest.guestId;
@@ -58,11 +73,7 @@ export function createMatching(send: (socketId: string, state: MatchState) => vo
       }
       clearTimeout(peer.timer);
       waiting.delete(peer.guest.guestId);
-      const match: Match = { players: [peer, player], id: randomUUID(), accepted: new Set(), expiresAt: Date.now() + 30_000 };
-      match.timer = setTimeout(() => cancel(guestId, player.socketId), 30_000);
-      match.timer.unref();
-      for (const member of match.players) matches.set(member.guest.guestId, match);
-      update(match);
+      offer(peer, player);
     },
     accept(socketId: string, guestId: string, id: string, blocked: ReadonlySet<string>) {
       const match = matches.get(guestId);

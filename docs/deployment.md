@@ -18,6 +18,9 @@ Use Cloudflare Pages for Vite assets, one Render web service for Express and Soc
 | WEBRTC_CONNECTION_TIMEOUT_MS | Reservation and per-peer connection timeout, default 15000. |
 | WEBRTC_AUDIO_BITRATE_BPS | Requested per-sender audio ceiling, default 20000. Supported range 16000–24000. |
 | MODERATOR_GUEST_IDS | Comma-separated guest UUIDs allowed to review reports and restrict voice access. Empty by default. |
+| ROOM_EMPTY_RETENTION_MS | Continuous time without active room participants before public chat is eligible for cleanup. Default 300000. |
+| ROOM_CREATIONS_PER_DAY | Custom room creations per identity in a rolling 24 hours. Default 5. |
+| CUSTOM_ROOM_IDLE_MS | Continuous empty time before a custom room expires. Default 86400000. |
 
 Use HTTPS and secure WebSockets for deployed media and signaling. Provide your own TURN service before enabling relay-only voice. Verify actual relay use and available transfer capacity. Retire obsolete provider variables in the hosting dashboard when deploying this version.
 

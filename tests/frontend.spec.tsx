@@ -6,12 +6,39 @@ import RoomVoice from '../apps/web/src/room-voice';
 import { identity } from '../apps/web/src/api';
 import type { ChatSocket } from '../apps/web/src/chat';
 import { VoiceMesh } from '../apps/web/src/webrtc';
+import { ScreenStage } from '../apps/web/src/screen-stage';
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   sessionStorage.clear();
   identity.setState({ session: null });
+});
+
+it('renders the active screen with separate playback and optional theater and chat controls', async () => {
+  const makeStream = vi.fn(function (tracks: unknown[]) { return { tracks }; });
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+  const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  vi.stubGlobal('MediaStream', makeStream);
+  const video = { kind: 'video' } as MediaStreamTrack;
+  const audio = { kind: 'audio' } as MediaStreamTrack;
+  const { container } = render(<ScreenStage rate={123} stop={() => {}} screen={{
+    id: 'screen', sharer: { peerId: 'media', guestId: 'remote', nickname: 'Remote Guest', avatar: 'moon', microphone: false, hand: false },
+    video, audio, audioActive: true, local: false,
+  }}/>);
+  expect(screen.getByText('Remote Guest')).toBeTruthy();
+  expect(makeStream).toHaveBeenCalledWith([video]);
+  expect(makeStream).toHaveBeenCalledWith([audio]);
+  expect(play).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Play shared audio' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Mute shared audio' }));
+  expect(play).toHaveBeenCalledOnce();
+  expect(pause).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole('button', { name: 'Theater' }));
+  expect(container.querySelector('.screen-theater')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Hide chat' }));
+  expect(screen.getByRole('button', { name: 'Show chat' }).getAttribute('aria-expanded')).toBe('false');
 });
 HTMLDialogElement.prototype.showModal ??= function () { this.open = true; };
 
@@ -19,8 +46,9 @@ it('renders real zero counts and a functional room entry button', () => {
   const join = vi.fn();
   render(<JunctionCard room={{ slug: 'hyderabad', name: 'Hyderabad Junction', city: 'Hyderabad', category: 'Hangout',
     description: 'Meet new people.', image: '/cities/hyderabad.svg', online: 0, voice: 0, lastActivityAt: null }} join={join}/>);
-  expect(screen.getByText('Quiet now')).toBeTruthy();
-  expect(screen.getAllByText('0')).toHaveLength(2);
+  expect(screen.getByText('0 online')).toBeTruthy();
+  expect(screen.queryByText('Live')).toBeNull();
+  expect(screen.queryByText('Meet new people.')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Join Hyderabad Junction' }));
   expect(join).toHaveBeenCalledOnce();
 });
@@ -63,7 +91,7 @@ it('discloses direct peer IP exposure before signaling, then joins with the micr
   expect(emitWithAck).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Accept and enable voice' }));
   await waitFor(() => expect(emitWithAck).toHaveBeenCalledWith('webrtc:ready', { peerId: 'peer' }));
-  expect(emitWithAck).toHaveBeenCalledWith('webrtc:join', { roomId: 'hyderabad', directConsent: true, matchId: undefined });
+  expect(emitWithAck).toHaveBeenCalledWith('webrtc:join', { roomId: 'hyderabad', directConsent: true, matchId: undefined, screenCapable: true });
   expect(capture).not.toHaveBeenCalled();
 });
 

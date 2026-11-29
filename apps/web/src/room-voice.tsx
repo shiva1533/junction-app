@@ -1,21 +1,33 @@
-import { useEffect, useRef, useState } from 'react';
-import { Hand, Headphones, Mic, MicOff, PhoneOff, Volume2, VolumeX } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { Hand, Headphones, Mic, MicOff, MonitorUp, PhoneOff, Settings2, Volume2, VolumeX } from 'lucide-react';
 import type { Guest, IceSettings, MatchState, VoiceSnapshot } from '@junction/shared';
 import { authorized, errorText } from './api';
 import { outcome, type ChatSocket } from './chat';
-import { Avatar, Button, Notice } from './ui';
+import { Avatar, Button, Disclosure, Notice } from './ui';
 import { VoiceMesh, type MeshState } from './webrtc';
+import { ScreenStage } from './screen-stage';
+import type { ScreenQuality } from './screen-capture';
 
-export default function RoomVoice({ roomId, socket, guest, openProfile }: {
-  roomId: string; socket: ChatSocket | null; guest: Guest; openProfile: (guest: Guest) => void;
+type AudioOutputPicker = MediaDevices & { selectAudioOutput?: () => Promise<MediaDeviceInfo> };
+
+export default function RoomVoice({ roomId, socket, guest, openProfile, directCall = false, toolbarTarget, statusTarget, matchTarget, aloneAction }: {
+  roomId: string; socket: ChatSocket | null; guest: Guest; openProfile: (guest: Guest) => void; directCall?: boolean;
+  toolbarTarget?: HTMLElement | null;
+  statusTarget?: HTMLElement | null;
+  matchTarget?: HTMLElement | null;
+  aloneAction?: ReactNode;
 }) {
   const [settings, setSettings] = useState<IceSettings>();
   const [consent, setConsent] = useState(() => {
     try { return sessionStorage.getItem('junction-direct-voice-v1') === 'accepted'; } catch { return false; }
   });
-  const [wanted, setWanted] = useState(true);
+  const [wanted, setWanted] = useState(!directCall);
   const [speaker, setSpeaker] = useState(true);
   const [volume, setVolume] = useState(1);
+  const [dataSaver, setDataSaver] = useState(() => {
+    try { return localStorage.getItem('junction-voice-quality') === 'saver'; } catch { return false; }
+  });
   const [revision, retry] = useState(0);
   const [state, setState] = useState<MeshState | null>(null);
   const [match, setMatch] = useState<MatchState>({ status: 'idle' });
@@ -23,8 +35,19 @@ export default function RoomVoice({ roomId, socket, guest, openProfile }: {
   const [failure, setFailure] = useState('');
   const [matchFailure, setMatchFailure] = useState('');
   const [busy, setBusy] = useState(false);
+  const [shareAudio, setShareAudio] = useState(false);
+  const [screenQuality, setScreenQuality] = useState<ScreenQuality>('standard');
+  const [screenError, setScreenError] = useState('');
+  const [output, setOutput] = useState<MediaDeviceInfo>();
+  const [choosingOutput, setChoosingOutput] = useState(false);
+  const [outputError, setOutputError] = useState('');
+  const devices: AudioOutputPicker | undefined = navigator.mediaDevices;
+  const canChooseOutput = typeof devices?.selectAudioOutput === 'function' && typeof HTMLMediaElement.prototype.setSinkId === 'function';
+  const screenSupported = typeof navigator.mediaDevices?.getDisplayMedia === 'function';
   const mesh = useRef<VoiceMesh | null>(null);
   const playback = useRef({ speaker, volume });
+  const quality = useRef(dataSaver);
+  const outputId = useRef('');
   const matchId = match.status === 'active' ? match.id : undefined;
   const voiceAllowed = settings?.mode === 'relay' || settings?.mode === 'all' && consent;
 
@@ -54,7 +77,7 @@ export default function RoomVoice({ roomId, socket, guest, openProfile }: {
   }, [socket, roomId, revision]);
 
   useEffect(() => {
-    if (!socket || !settings || (!wanted && !matchId) || !voiceAllowed) return;
+    if (!socket || !settings || (directCall ? !matchId : !wanted && !matchId) || !voiceAllowed) return;
     if (typeof RTCPeerConnection === 'undefined') {
       setFailure('This browser does not support WebRTC voice.');
       return;
@@ -84,13 +107,17 @@ export default function RoomVoice({ roomId, socket, guest, openProfile }: {
     socket.on('disconnect', disconnect);
     void (async () => {
       try {
-        const reservation = outcome<VoiceSnapshot>(await socket.timeout(8000).emitWithAck('webrtc:join', { roomId, directConsent: consent, matchId }));
+        const reservation = outcome<VoiceSnapshot>(await socket.timeout(8000).emitWithAck('webrtc:join', {
+          roomId, directConsent: consent, matchId, screenCapable: true,
+        }));
         if (cancelled) { cleanup(reservation.ownPeerId); return; }
         const id = reservation.ownPeerId;
         peerId = id;
-        engine = new VoiceMesh(socket, id, settings, setState, setFailure, reservation.space);
+        engine = new VoiceMesh(socket, id, { ...settings, bitrate: quality.current ? Math.min(16000, settings.bitrate) : settings.bitrate },
+          setState, setFailure, reservation.space);
         mesh.current = engine;
         engine.setPlayback(playback.current.speaker, playback.current.volume);
+        if (outputId.current) void engine.setOutputDevice(outputId.current);
         const ready = outcome<VoiceSnapshot>(await socket.timeout(8000).emitWithAck('webrtc:ready', { peerId: id }));
         if (!cancelled && peerId === id) {
           // The readiness broadcast may have already established peer connections.
@@ -119,12 +146,12 @@ export default function RoomVoice({ roomId, socket, guest, openProfile }: {
       if (peerId) cleanup(peerId);
       setState(null);
     };
-  }, [socket, settings, roomId, wanted, voiceAllowed, consent, matchId]);
+  }, [socket, settings, roomId, wanted, voiceAllowed, consent, matchId, directCall]);
 
   function acceptPrivacy() {
     try { sessionStorage.setItem('junction-direct-voice-v1', 'accepted'); } catch { /* Keep consent for this visit. */ }
     setConsent(true);
-    setWanted(true);
+    if (!directCall) setWanted(true);
   }
   function changePlayback(on: boolean, level: number) {
     setSpeaker(on);
@@ -139,6 +166,19 @@ export default function RoomVoice({ roomId, socket, guest, openProfile }: {
     if (!matchId) setWanted(true);
     retry(value => value + 1);
   }
+  async function changeOutput(useDefault = false) {
+    if (!canChooseOutput || choosingOutput) return;
+    setChoosingOutput(true);
+    setOutputError('');
+    try {
+      const selected = useDefault ? undefined : await devices?.selectAudioOutput?.();
+      await mesh.current?.setOutputDevice(selected?.deviceId ?? '');
+      outputId.current = selected?.deviceId ?? '';
+      setOutput(selected);
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'NotAllowedError')) setOutputError('Could not switch the voice output.');
+    } finally { setChoosingOutput(false); }
+  }
   async function changeMic() {
     if (!mesh.current || busy) return;
     setBusy(true);
@@ -151,10 +191,10 @@ export default function RoomVoice({ roomId, socket, guest, openProfile }: {
     if (!socket?.connected) return;
     setMatchFailure('');
     try {
-      if (action === 'queue') outcome(await socket.timeout(8000).emitWithAck('match:queue', { roomId, directConsent: consent }));
+      if (action === 'queue') outcome(await socket.timeout(8000).emitWithAck(directCall ? 'call:offer' : 'match:queue', { roomId, directConsent: consent }));
       if (action === 'accept' && match.status === 'offered') {
         setMatchAccepted(true);
-        outcome(await socket.timeout(8000).emitWithAck('match:accept', { id: match.id }));
+        outcome(await socket.timeout(8000).emitWithAck('match:accept', { id: match.id, ...(directCall ? { directConsent: consent } : {}) }));
       }
       if (action === 'cancel') outcome(await socket.timeout(8000).emitWithAck('match:cancel', {}));
     } catch (error) {
@@ -163,65 +203,122 @@ export default function RoomVoice({ roomId, socket, guest, openProfile }: {
     }
   }
   const status = !socket ? 'Waiting for chat connection' : settings?.mode === 'disabled' ? 'Voice unavailable'
-    : state?.connection ?? (wanted && voiceAllowed ? 'Connecting' : 'Voice off');
+    : state?.connection ?? (wanted && (voiceAllowed || !settings && !failure) ? 'Connecting' : 'Voice off');
+  const reachedVoice = status === 'Connected' || status === 'Listening';
+  const voiceCount = state ? state.people.length + 1 : 0;
+  const voiceStatus = <span className="voice-connection" role="status"><i className={reachedVoice ? 'live-dot' : 'idle-dot'} aria-hidden="true"/>{status}</span>;
+  const matchButton = <Button disabled={!socket} onClick={event => {
+    const menu = event.currentTarget.closest('details');
+    if (menu) { menu.open = false; menu.querySelector('summary')?.focus(); }
+    void matchAction('queue');
+  }}>{directCall ? 'Start voice call' : 'Find a private voice match'}</Button>;
 
+  const toolbar = (!directCall || !!matchId) && <div className="voice-controls glass-toolbar" aria-label="Voice controls">
+    <Button disabled={!state || busy} onClick={() => void changeMic()} aria-label={state?.microphone ? 'Mute microphone' : 'Unmute microphone'}
+      title={state?.microphone ? 'Mute microphone' : 'Unmute microphone'} data-active={!!state?.microphone}>
+      {state?.microphone ? <Mic size={19}/> : <MicOff size={19}/>}<span>Mic</span>
+    </Button>
+    <Button disabled={!state} onClick={() => changePlayback(!speaker, volume)} aria-label={speaker ? 'Mute speaker' : 'Unmute speaker'}
+      title={speaker ? 'Mute speaker' : 'Unmute speaker'} data-active={!speaker}>
+      {speaker ? <Volume2 size={19}/> : <VolumeX size={19}/>}<span>Speaker</span>
+    </Button>
+    {screenSupported && (state?.capture.pending ?
+      <Button onClick={() => mesh.current?.stopScreen()} aria-label="Cancel screen request" title="Cancel screen request"><MonitorUp size={18}/><span>Cancel share</span></Button> :
+      state?.screen?.local ?
+        toolbarTarget && <Button className="screen-sharing-active" onClick={() => mesh.current?.stopScreen()} aria-label="Stop sharing screen"
+          title="Stop sharing screen"><MonitorUp size={18}/><span>Stop sharing</span></Button> :
+        <Button disabled={!state || !!state.screen || state.connection === 'Connection failed'} onClick={() => {
+          setScreenError('');
+          void mesh.current?.startScreen(screenQuality, shareAudio).catch(error => setScreenError(errorText(error)));
+        }} aria-label="Share Screen" title="Share Screen"><MonitorUp size={18}/><span>Share Screen</span></Button>)}
+    <Button disabled={!state} data-active={!!state?.hand} aria-label={state?.hand ? 'Lower hand' : 'Raise hand'}
+      title={state?.hand ? 'Lower hand' : 'Raise hand'}
+      onClick={() => void mesh.current?.setHand().catch(error => setFailure(errorText(error)))}>
+      <Hand size={18}/><span>{state?.hand ? 'Lower hand' : 'Raise hand'}</span>
+    </Button>
+    {(wanted || matchId) && !!voiceAllowed ? <Button className="danger" aria-label="Leave voice" title="Leave voice" onClick={() => {
+      if (matchId) void matchAction('cancel');
+      else setWanted(false);
+    }}><PhoneOff size={18}/><span>Leave voice</span></Button> : voiceAllowed &&
+      <Button className="primary" onClick={rejoin}>Rejoin Voice</Button>}
+  </div>;
   return <>
+    {statusTarget && createPortal(<>
+      {state && <span><Headphones size={14} aria-hidden="true"/> {voiceCount} in voice</span>}{voiceStatus}
+    </>, statusTarget)}
+    {matchTarget && !!voiceAllowed && match.status === 'idle' && createPortal(matchButton, matchTarget)}
+    {state?.screen && <ScreenStage key={state.screen.id} screen={state.screen} rate={state.metrics.screenKbps}
+      stop={() => mesh.current?.stopScreen()}/>}
     <section className="voice-panel">
-      <div className="panel-heading"><h2><Headphones size={18}/> {matchId ? 'Private match' : 'Voice lounge'}</h2><span role="status">{status}</span></div>
+      <div className="panel-heading"><h2><Headphones size={18}/> {directCall ? 'Voice call' : matchId ? 'Private match' : 'Voice lounge'}</h2>
+        <div className="voice-panel-actions">
+          {statusTarget === undefined && voiceStatus}
+          {state && <Disclosure className="voice-settings" label="Voice settings" icon={<Settings2 size={18}/> }>
+            <h3>Voice settings</h3>
+            <label className="voice-volume">Playback volume
+              <input type="range" min="0" max="1" step="0.05" value={volume} onChange={event => changePlayback(speaker, event.target.valueAsNumber)}/>
+            </label>
+            <label className="voice-quality">Voice quality<select value={dataSaver ? 'saver' : 'standard'} onChange={event => {
+              const saver = event.target.value === 'saver';
+              quality.current = saver;
+              setDataSaver(saver);
+              try { localStorage.setItem('junction-voice-quality', event.target.value); } catch { /* Keep the current choice. */ }
+              if (settings) mesh.current?.setBitrate(saver ? Math.min(16000, settings.bitrate) : settings.bitrate);
+            }}><option value="standard">Standard</option><option value="saver">Data Saver</option></select></label>
+            {canChooseOutput && <div className="voice-output">
+              <span>Voice output</span><small>{output?.label || 'System default'}</small>
+              <Button type="button" disabled={choosingOutput} onClick={() => void changeOutput()}>Choose device</Button>
+              {output && <Button type="button" disabled={choosingOutput} onClick={() => void changeOutput(true)}>Use system default</Button>}
+              {outputError && <small role="alert">{outputError}</small>}
+            </div>}
+            {screenSupported && <fieldset className="screen-options">
+              <legend>Screen sharing options</legend>
+              <label><input type="checkbox" checked={shareAudio} onChange={event => setShareAudio(event.target.checked)}/> Share Audio</label>
+              <label>Quality <select value={screenQuality} onChange={event => setScreenQuality(event.target.value as ScreenQuality)}>
+                <option value="standard">Standard</option><option value="low">Low bandwidth</option>
+              </select></label>
+            </fieldset>}
+          </Disclosure>}
+        </div>
+      </div>
       {settings?.mode === 'all' && !consent && <div className="voice-privacy">
         <p>Direct voice can reveal your public IP address to people in your voice space or private match. You can continue with text chat.</p>
         <Button className="primary" onClick={acceptPrivacy}>Accept and enable voice</Button>
       </div>}
       {settings?.mode === 'disabled' && <Notice text="Voice is unavailable on this deployment. Chat is available."/>}
-      {failure && <Notice text={failure}/>}
+      {failure && <Notice text={failure} retry={socket && settings?.mode !== 'disabled' ? rejoin : undefined}/>}
+      {screenError && <Notice text={screenError}/>}
+      {state?.capture.video && state.capture.requestedAudio && !state.capture.audio &&
+        <small className="screen-audio-state">The selected source did not provide display audio.</small>}
       {state && !state.playback && <Button className="primary" onClick={() => void mesh.current?.enableAudio()}>Enable Audio</Button>}
-      {state && <><label className="voice-volume">Playback volume
-        <input type="range" min="0" max="1" step="0.05" value={volume} onChange={event => changePlayback(speaker, event.target.valueAsNumber)}/>
-      </label>
-        <p className="voice-volume">{matchId ? 'Private voice' : 'Voice space ' + state.space} · {state.people.length + 1} members
-          {state.metrics.rttMs !== null && ' · ' + Math.round(state.metrics.rttMs) + ' ms RTT'}</p>
-        <div className="voice-people">
-          <div className={state.speaking ? 'person-tile person-speaking' : 'person-tile'}><Avatar avatar={guest.avatar}/><span>{guest.nickname} (you)</span>
+      {state && <div className="voice-participants">
+        <div className="voice-people" data-count={voiceCount}>
+          <div className={state.speaking ? 'person-tile person-speaking' : 'person-tile'}><Avatar avatar={guest.avatar} photo={guest.photo}/>
+            <span className="voice-person-name">{guest.nickname} <small>(you)</small></span>
             <div className="voice-badges">{state.microphone ? <Mic size={15} aria-label="Microphone on"/> : <MicOff size={15} aria-label="Microphone off"/>}
-              {state.hand && <Hand size={15} aria-label="Hand raised"/>}</div>
+              {state.hand && <Hand size={15} aria-label="Hand raised"/>}{state.speaking && <span className="sr-only">Speaking</span>}</div>
           </div>
           {state.people.map(person => <div key={person.peerId} className={person.speaking ? 'person-tile person-speaking' : 'person-tile'}>
-            <button className="participant-profile" onClick={() => openProfile(person)}><Avatar avatar={person.avatar}/>{person.nickname}</button>
-            <span>{person.connection === 'closed' ? 'Connection failed' : person.connection}</span>
+            <button className="participant-profile" onClick={() => openProfile(person)}><Avatar avatar={person.avatar} photo={person.photo}/>{person.nickname}</button>
+            <span className={person.connection === 'connected' ? 'sr-only' : 'voice-peer-status'}>{person.connection === 'closed' ? 'Connection failed' : person.connection}</span>
             <div className="voice-badges">{person.microphone && person.connection === 'connected'
               ? <Mic size={15} aria-label="Microphone on"/> : <MicOff size={15} aria-label="Microphone off"/>}
-            {person.hand && <Hand size={15} aria-label="Hand raised"/>}</div>
+            {person.hand && <Hand size={15} aria-label="Hand raised"/>}{person.speaking && <span className="sr-only">Speaking</span>}</div>
           </div>)}
         </div>
-      </>}
-      {!!voiceAllowed && <div className="match-controls" aria-label="Private matching">
-        {match.status === 'idle' && <Button disabled={!socket} onClick={() => void matchAction('queue')}>Find a private voice match</Button>}
+        {!directCall && !state.people.length && <div className="voice-alone"><p>You’re the first one here. Others can join the conversation anytime.</p>{aloneAction}</div>}
+      </div>}
+      {!!voiceAllowed && (match.status !== 'idle' || directCall) && <div className="match-controls" aria-label="Private matching">
+        {match.status === 'idle' && matchButton}
         {match.status === 'waiting' && <span role="status">Looking for a match</span>}
         {match.status === 'offered' && <>
-          <span role="status">{matchAccepted ? 'Waiting for ' + match.guest.nickname : 'Match with ' + match.guest.nickname}</span>
-          <Button disabled={matchAccepted} onClick={() => void matchAction('accept')}>Accept match</Button>
+          <span role="status">{matchAccepted || match.accepted ? 'Waiting for ' + match.guest.nickname : (directCall ? 'Incoming call from ' : 'Match with ') + match.guest.nickname}</span>
+          <Button disabled={matchAccepted || match.accepted} onClick={() => void matchAction('accept')}>{directCall ? 'Accept call' : 'Accept match'}</Button>
         </>}
-        {match.status !== 'idle' && <Button onClick={() => void matchAction('cancel')}>{matchId ? 'End match' : 'Cancel match'}</Button>}
+        {match.status !== 'idle' && <Button onClick={() => void matchAction('cancel')}>{directCall ? matchId ? 'End call' : 'Decline or cancel call' : matchId ? 'End match' : 'Cancel match'}</Button>}
       </div>}
       {matchFailure && <Notice text={matchFailure}/>}
     </section>
-    <div className="voice-controls" aria-label="Voice controls">
-      <Button disabled={!state || busy} onClick={() => void changeMic()} aria-label={state?.microphone ? 'Mute microphone' : 'Unmute microphone'}>
-        {state?.microphone ? <Mic size={19}/> : <MicOff size={19}/>}<span>{state?.microphone ? 'Mute mic' : 'Unmute mic'}</span>
-      </Button>
-      <Button disabled={!state} onClick={() => changePlayback(!speaker, volume)} aria-label={speaker ? 'Mute speaker' : 'Unmute speaker'}>
-        {speaker ? <Volume2 size={19}/> : <VolumeX size={19}/>}<span>{speaker ? 'Mute sound' : 'Unmute sound'}</span>
-      </Button>
-      <Button disabled={!state} aria-pressed={!!state?.hand} aria-label={state?.hand ? 'Lower hand' : 'Raise hand'}
-        onClick={() => void mesh.current?.setHand().catch(error => setFailure(errorText(error)))}>
-        <Hand size={18}/><span>{state?.hand ? 'Lower hand' : 'Raise hand'}</span>
-      </Button>
-      {(wanted || matchId) && !!voiceAllowed ? <Button className="danger" onClick={() => {
-        if (matchId) void matchAction('cancel');
-        else setWanted(false);
-      }}><PhoneOff size={18}/><span>Leave voice</span></Button> : voiceAllowed &&
-        <Button className="primary" onClick={rejoin}>Rejoin Voice</Button>}
-      {!!failure && socket && settings?.mode !== 'disabled' && <Button onClick={rejoin}>Retry Voice</Button>}
-    </div>
+    {toolbarTarget === undefined ? toolbar : toolbarTarget && createPortal(toolbar, toolbarTarget)}
   </>;
 }

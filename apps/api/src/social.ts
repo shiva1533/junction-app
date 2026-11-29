@@ -2,18 +2,18 @@ import { Router, type Request } from 'express';
 import { Types } from 'mongoose';
 import { z } from 'zod';
 import { guestIdentifier, objectId, type FriendsPage, type SocialPerson } from '@junction/shared';
-import { authRequest, publicGuest } from './auth.js';
+import { authRequest, livingIdentity, livingRelationship, publicCard, publicGuest } from './auth.js';
 import { AppError } from './errors.js';
 import { pairKey, transition, type Relationship, type SocialAction } from './friendship-state.js';
 import { Friendships, Guests } from './models.js';
 import type { PresenceService } from './presence.js';
 
-const guestFilter = (guestId: string) => ({ guestId, sessionStatus: 'active' as const, expiresAt: { $gt: new Date() } });
+const guestFilter = (guestId: string) => ({ guestId, sessionStatus: 'active' as const, ...livingIdentity() });
 const related = (guestId: string) => ({ $or: [{ requesterId: guestId }, { recipientId: guestId }] });
 const missing = () => new AppError(404, 'SOCIAL_NOT_FOUND', 'This guest or friendship is unavailable.');
 const otherId = (row: Pick<Relationship, 'requesterId' | 'recipientId'>, own: string) =>
   row.requesterId === own ? row.recipientId : row.requesterId;
-const livePair = (normalizedPairKey: string) => ({ normalizedPairKey, expiresAt: { $gt: new Date() } });
+const livePair = (normalizedPairKey: string) => ({ normalizedPairKey, ...livingRelationship() });
 const cursorQuery = z.object({ before: objectId.optional() });
 const pageSize = 30;
 type GuestRecord = NonNullable<Awaited<ReturnType<typeof findGuest>>>;
@@ -22,12 +22,12 @@ function findGuest(id: string) { return Guests.findOne(guestFilter(id)).lean().e
 function findPair(key: string) { return Friendships.findOne(livePair(key)).lean().exec(); }
 
 export async function blockedGuests(guestId: string) {
-  const rows = await Friendships.find({ ...related(guestId), 'blockedBy.0': { $exists: true }, expiresAt: { $gt: new Date() } })
+  const rows = await Friendships.find({ $and: [related(guestId), livingRelationship()], 'blockedBy.0': { $exists: true } })
     .select('requesterId recipientId').lean();
   return new Set(rows.map(row => otherId(row, guestId)));
 }
 
-export function socialRouter(presence: PresenceService, notify: (first: string, second: string, blocked: boolean) => void,
+export function socialRouter(presence: PresenceService, notify: (first: string, second: string, blocked: boolean, requested: boolean, accepted: boolean) => void,
   paired: (first: string, second: string) => boolean) {
   const router = Router();
   const canInteract = (first: string, second: string) => presence.shareRoom(first, second) || paired(first, second);
@@ -40,7 +40,8 @@ export function socialRouter(presence: PresenceService, notify: (first: string, 
     const blocked = row?.blockedBy.includes(own) ?? false;
     const privatePair = !!row?.blockedBy.length;
     return {
-      ...publicGuest(guest), blocked,
+      ...publicGuest(guest), blocked, accountType: guest.username ? 'Account' : 'Guest',
+      ...(privatePair ? { photo: undefined } : { ...publicCard(guest), username: guest.username ?? undefined }),
       bio: privatePair ? '' : guest.bio ?? '',
       language: privatePair ? '' : guest.language ?? '',
       favoriteRooms: privatePair ? [] : guest.favoriteRooms ?? [],
@@ -58,7 +59,8 @@ export function socialRouter(presence: PresenceService, notify: (first: string, 
     const normalizedPairKey = pairKey(own, other);
     const [actor, target] = await Promise.all([findGuest(own), findGuest(other)]);
     if (!actor || !target) throw missing();
-    const expiresAt = new Date(Math.min(actor.expiresAt.getTime(), target.expiresAt.getTime()));
+    const expiries = [actor.expiresAt, target.expiresAt].flatMap(value => value ? [value.getTime()] : []);
+    const expiresAt = expiries.length ? new Date(Math.min(...expiries)) : null;
     for (let retry = 0; retry < 4; retry++) {
       const row = await findPair(normalizedPairKey);
       if (recordId && row?.requestId !== recordId) throw missing();
@@ -77,7 +79,7 @@ export function socialRouter(presence: PresenceService, notify: (first: string, 
       if (!row) {
         try {
           const created = await Friendships.create({ ...update, normalizedPairKey, expiresAt, revision: 0 });
-          notify(own, other, created.blockedBy.length > 0);
+          notify(own, other, created.blockedBy.length > 0, action === 'request', false);
           return serialize(target, created.toObject(), own);
         } catch (error) {
           if (!(error instanceof Error) || !('code' in error) || error.code !== 11000) throw error;
@@ -90,7 +92,7 @@ export function socialRouter(presence: PresenceService, notify: (first: string, 
         { returnDocument: 'after' },
       ).lean();
       if (!changed) continue;
-      notify(own, other, changed.blockedBy.length > 0);
+      notify(own, other, changed.blockedBy.length > 0, action === 'request' && changed.status === 'pending', action === 'accept');
       return serialize(target, changed, own);
     }
     throw new AppError(409, 'FRIENDSHIP_CHANGED', 'This friendship changed. Refresh and try again.');
@@ -99,13 +101,12 @@ export function socialRouter(presence: PresenceService, notify: (first: string, 
   async function listing(req: Request, own: string, kind: 'accepted' | 'pending' | 'blocked'): Promise<FriendsPage> {
     const { before } = cursorQuery.parse(req.query);
     const rows = await Friendships.find({
-      ...(kind === 'blocked' ? { blockedBy: own } : { ...related(own), status: kind, blockedBy: { $size: 0 } }),
-      expiresAt: { $gt: new Date() },
+      $and: [livingRelationship(), kind === 'blocked' ? { blockedBy: own } : { ...related(own), status: kind, blockedBy: { $size: 0 } }],
       ...(before ? { _id: { $lt: new Types.ObjectId(before) } } : {}),
     }).sort({ _id: -1 }).limit(pageSize + 1).lean();
     const page = rows.slice(0, pageSize);
     const guests = await Guests.find({ guestId: { $in: page.map(row => otherId(row, own)) },
-      sessionStatus: 'active', expiresAt: { $gt: new Date() } }).lean();
+      sessionStatus: 'active', ...livingIdentity() }).lean();
     const byId = new Map(guests.map(guest => [guest.guestId, guest]));
     return {
       people: page.flatMap(row => {
@@ -117,7 +118,18 @@ export function socialRouter(presence: PresenceService, notify: (first: string, 
   }
 
   router.get('/friends', async (req, res) => res.json(await listing(req, res.locals.guestId, 'accepted')));
-  router.get('/friends/requests', async (req, res) => res.json(await listing(req, res.locals.guestId, 'pending')));
+  router.get('/friends/requests', async (req, res) => {
+    const own = res.locals.guestId;
+    const page = await listing(req, own, 'pending');
+    if (req.query.before) return res.json(page);
+    const count = await Friendships.aggregate<{ total: number }>([
+      { $match: { recipientId: own, status: 'pending', blockedBy: { $size: 0 }, ...livingRelationship() } },
+      { $lookup: { from: Guests.collection.name, localField: 'requesterId', foreignField: 'guestId',
+        pipeline: [{ $match: { sessionStatus: 'active', ...livingIdentity() } }, { $project: { _id: 1 } }], as: 'requester' } },
+      { $match: { 'requester.0': { $exists: true } } }, { $count: 'total' },
+    ]);
+    res.json({ ...page, pendingIncoming: count[0]?.total ?? 0 });
+  });
   router.get('/users/blocks', async (req, res) => res.json(await listing(req, res.locals.guestId, 'blocked')));
   router.get('/users/:id/profile', async (req, res) => {
     const own: string = res.locals.guestId;
@@ -134,7 +146,7 @@ export function socialRouter(presence: PresenceService, notify: (first: string, 
   });
   async function byId(req: Request, own: string, action: SocialAction) {
     const id = objectId.parse(req.params.id);
-    const row = await Friendships.findOne({ requestId: id, ...related(own), expiresAt: { $gt: new Date() } }).lean();
+    const row = await Friendships.findOne({ requestId: id, $and: [related(own), livingRelationship()] }).lean();
     if (!row) throw missing();
     return mutate(own, otherId(row, own), action, id);
   }

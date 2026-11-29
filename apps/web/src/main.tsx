@@ -1,14 +1,24 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter, Link, Route, Routes } from 'react-router';
 import { Discovery } from './discovery';
-import { RoomPage } from './room';
 import { errorText, refresh } from './api';
+import { AccountPreferences, closeSettings, useSettingsOpen } from './account-preferences';
 import './styles.css';
+import './theme.css';
+import './account-settings.css';
+import './discovery.css';
+import './room-ui.css';
+import './glass.css';
 
 const query = new QueryClient();
+const AccountPage = lazy(() => import('./account'));
+const RoomPage = lazy(() => import('./room').then(module => ({ default: module.RoomPage })));
+const MessagesPage = lazy(() => import('./messages'));
+const Settings = lazy(() => import('./account-settings'));
 function App() {
+  const settingsOpen = useSettingsOpen();
   const [recovering, setRecovering] = useState(true);
   const [recoveryError, setRecoveryError] = useState('');
   function retry() {
@@ -18,10 +28,16 @@ function App() {
   }
   useEffect(retry, []);
   const recovery = { recovering, recoveryError, retry };
-  return <Routes>
+  return <><AccountPreferences/><Suspense fallback={<p className="empty" role="status">Loading Junction</p>}><Routes>
     <Route path="/" element={<Discovery {...recovery}/>}/>
     <Route path="/junction/:slug" element={<RoomPage {...recovery}/>}/>
+    <Route path="/messages/:id?" element={<MessagesPage {...recovery}/>}/>
+    <Route path="/account" element={recovering ? <p className="empty" role="status">Recovering session</p>
+      : recoveryError ? <main className="discovery"><p role="alert">{recoveryError}</p><button className="button" onClick={retry}>Retry</button></main>
+        : <AccountPage/>}/>
     <Route path="*" element={<main className="discovery"><h1>Page unavailable</h1><Link to="/">Back to Junctions</Link></main>}/>
-  </Routes>;
+  </Routes></Suspense>{settingsOpen && <Suspense fallback={<p role="status" className="toast">Loading account settings</p>}>
+    <Settings close={closeSettings} initialSection={settingsOpen}/>
+  </Suspense>}</>;
 }
 createRoot(document.getElementById('root')!).render(<QueryClientProvider client={query}><BrowserRouter><App/></BrowserRouter></QueryClientProvider>);

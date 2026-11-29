@@ -1,12 +1,14 @@
-import { Component, Suspense, lazy, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Component, Fragment, Suspense, lazy, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router';
-import { ArrowLeft, LogOut, MessageCircle, Reply, Send, Users, X } from 'lucide-react';
+import { Compass, Ellipsis, Info, LogOut, Menu, MessageCircle, Reply, Send, Shuffle, Users, X } from 'lucide-react';
 import { emojis, sendInput, type Guest, type Junction, type Message } from '@junction/shared';
 import { authorized, errorText, identity, request } from './api';
 import { useChat } from './chat';
-import { FriendsDialog, GuestSocialDialog, ModerationDialog } from './social';
-import { Avatar, Badge, Button, Empty, Input, Logo, Notice, ProfileDialog, Spinner, Toast } from './ui';
+import { AccountMenu } from './discovery';
+import { FriendsDialog, GuestSocialDialog, ModerationDialog, ReportGuest } from './social';
+import { ManageRoom } from './custom-rooms';
+import { Avatar, Button, Dialog, Disclosure, Input, Logo, Notice, ProfileDialog, Spinner, Toast } from './ui';
 
 const RoomVoice = lazy(() => import('./room-voice'));
 type Chat = ReturnType<typeof useChat>;
@@ -19,54 +21,161 @@ class VoiceBoundary extends Component<{ children: ReactNode }, { failed: boolean
       : this.props.children;
   }
 }
-function ChatBubble({ message, own, chat, reply }: { message: Message; own?: string; chat: Chat; reply: () => void }) {
-  return <article className="message">
-    <Avatar avatar={message.sender.avatar}/>
+function ChatBubble({ message, own, chat, reply, parent, grouped }: {
+  message: Message; own?: string; chat: Chat; reply: () => void; parent?: Message; grouped: boolean;
+}) {
+  const [mode, setMode] = useState<'edit' | 'remove' | 'report' | null>(null);
+  const [content, setContent] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState('');
+  const actions = useRef<HTMLDetailsElement>(null);
+  const activeReactions = emojis.filter(emoji => !!message.reactions[emoji]?.length);
+  function closeActions(restoreFocus = true) {
+    if (!actions.current) return;
+    actions.current.open = false;
+    if (restoreFocus) actions.current.querySelector('summary')?.focus();
+  }
+  async function change(value?: string) {
+    setBusy(true);
+    setFailure('');
+    try { await chat.change(message.id, value); setMode(null); }
+    catch (error) { setFailure(errorText(error)); }
+    finally { setBusy(false); }
+  }
+  return <article className={'message' + (grouped ? ' message-grouped' : '')} data-own={own === message.sender.guestId}>
+    {!grouped && <Avatar avatar={message.sender.avatar} photo={message.sender.photo}/>}
     <div className="message-body">
-      <div className="message-meta"><strong>{message.sender.nickname}</strong><time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time></div>
-      {message.replyTo && <blockquote><strong>{message.replyTo.nickname}</strong> {message.replyTo.content}</blockquote>}
-      <p>{message.content}</p>
-      <div className="message-actions">
-        <button type="button" disabled={!chat.connected} onClick={reply} aria-label={'Reply to ' + message.sender.nickname}><Reply size={15}/></button>
-        {emojis.map(emoji => {
+      <div className="message-meta">{!grouped && <><strong>{message.sender.nickname}</strong><time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time></>}
+        {message.editedAt && !message.deleted && <span className="edited">Edited</span>}</div>
+      {message.replyTo && <blockquote><strong>{message.replyTo.nickname}</strong> {parent ? parent.deleted ? 'Message deleted' : parent.content.slice(0, 160) : message.replyTo.content}</blockquote>}
+      <p className={message.deleted ? 'message-deleted' : 'message-text'}>{message.deleted ? 'Message deleted' : message.content}</p>
+      {!message.deleted && <>
+      {failure && <Notice text={failure}/>}
+      {!!activeReactions.length && <div className="message-reactions" aria-label="Reactions">{activeReactions.map(emoji => {
           const reacted = !!own && (message.reactions[emoji]?.includes(own) ?? false);
           return <button type="button" key={emoji} disabled={!chat.connected} aria-label={'React ' + emoji} aria-pressed={reacted}
-            onClick={() => void chat.react(message.id, emoji)}>{emoji}{message.reactions[emoji]?.length ? ' ' + message.reactions[emoji]!.length : ''}</button>;
-        })}
-      </div>
+            onClick={() => void chat.react(message.id, emoji)}>{emoji} {message.reactions[emoji]?.length}</button>;
+      })}</div>}
+      <details ref={actions} name="chat-message-actions" className="message-menu" onKeyDown={event => {
+        if (event.key === 'Escape' && actions.current?.open) { event.stopPropagation(); closeActions(); }
+      }}>
+        <summary aria-label="Message actions" title="Message actions"><Ellipsis size={17}/></summary>
+        <div className="message-action-group">
+          <div className="message-actions" aria-label="Add reaction">{emojis.map(emoji => <button type="button" key={emoji}
+            disabled={!chat.connected} aria-label={'Choose reaction ' + emoji} aria-pressed={!!own && !!message.reactions[emoji]?.includes(own)}
+            onClick={() => { void chat.react(message.id, emoji); closeActions(); }}>{emoji}</button>)}</div>
+          <Button type="button" disabled={!chat.connected} onClick={() => { closeActions(false); reply(); }}
+            aria-label={'Reply to ' + message.sender.nickname}><Reply size={15}/> Reply</Button>
+          {own === message.sender.guestId ? <>
+            {Date.now() - Date.parse(message.createdAt) < 900_000 && <Button onClick={() => { closeActions(false); setContent(message.content); setMode('edit'); }}>Edit</Button>}
+            <Button onClick={() => { closeActions(false); setMode('remove'); }}>Delete</Button>
+          </> : <Button onClick={() => { closeActions(); setMode('report'); }}>Report message</Button>}
+        </div>
+      </details>
+      {mode === 'edit' && <form className="message-edit" onSubmit={event => { event.preventDefault(); if (!busy && content.trim()) void change(content); }}>
+        <Input autoFocus aria-label="Edit message" value={content} maxLength={1000} onChange={event => setContent(event.target.value)}/>
+        <Button className="primary" disabled={busy || !content.trim()}>Save edit</Button>
+        <Button type="button" disabled={busy} onClick={() => setMode(null)}>Cancel</Button></form>}
+      {mode === 'remove' && <div className="message-edit"><Button autoFocus className="danger" disabled={busy} onClick={() => void change()}>Delete message</Button>
+        <Button disabled={busy} onClick={() => setMode(null)}>Cancel</Button></div>}
+      {mode === 'report' && <Dialog title="Report message" close={() => setMode(null)}>
+        <ReportGuest guest={message.sender} roomId={message.roomId} messageId={message.id}/>
+      </Dialog>}
+      </>}
     </div>
   </article>;
 }
-function ChatPanel({ chat, roomId }: { chat: Chat; roomId: string }) {
+export function ChatPanel({ chat, roomId, peerRead, groupChat = false, onRead, closeChat }: {
+  chat: Chat; roomId: string; peerRead?: string; groupChat?: boolean; onRead?: (messageId: string) => void;
+  closeChat?: () => void;
+}) {
   const [content, setContent] = useState('');
   const [reply, setReply] = useState<Message | null>(null);
+  const [unread, setUnread] = useState(0);
   const own = identity(state => state.session?.guest.guestId);
   const list = useRef<HTMLDivElement>(null);
   const lastTyping = useRef(0);
   const input = useRef<HTMLInputElement>(null);
   const follow = useRef(true);
   const latest = chat.messages.at(-1)?.id;
-  useEffect(() => { if (list.current && follow.current) list.current.scrollTop = list.current.scrollHeight; }, [latest, chat.pending.length]);
+  const previousLatest = useRef<string | undefined>(undefined);
+  const byId = new Map(chat.messages.map(message => [message.id, message]));
+  const lastSeen = peerRead ? chat.messages.filter(message => message.sender.guestId === own && message.id <= peerRead).at(-1)?.id : undefined;
+  const prompts = ['What are you learning right now?', 'What is your favorite weekend activity?', 'Which city would you love to visit?'];
+  const starter = prompts[roomId.length % prompts.length];
+  const day = (value: string) => new Date(value).toLocaleDateString();
+  const dayLabel = (value: string) => day(value) === day(new Date().toISOString()) ? 'Today' :
+    new Date(value).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+  useEffect(() => {
+    if (list.current && follow.current) {
+      list.current.scrollTop = list.current.scrollHeight;
+      if (latest) onRead?.(latest);
+    }
+    else if (latest && previousLatest.current && latest > previousLatest.current) {
+      const unseen = chat.messages.filter(message => message.id > previousLatest.current! && message.sender.guestId !== own).length;
+      setUnread(value => value + unseen);
+    }
+    previousLatest.current = latest;
+  }, [latest, chat.pending.length, own, onRead]);
+  useEffect(() => {
+    if (!latest || !onRead) return;
+    const markVisible = () => { if (follow.current) onRead(latest); };
+    window.addEventListener('focus', markVisible);
+    document.addEventListener('visibilitychange', markVisible);
+    return () => { window.removeEventListener('focus', markVisible); document.removeEventListener('visibilitychange', markVisible); };
+  }, [latest, onRead]);
+  useEffect(() => { setReply(null); setUnread(0); follow.current = true; }, [chat.roomReset]);
+  const liveReply = reply ? byId.get(reply.id) : null;
   return <section className="chat-panel">
-    <div className="panel-heading"><h2><MessageCircle size={18}/> Live chat</h2><span>{chat.connected ? 'Connected' : 'Offline'}</span></div>
+    <div className="panel-heading"><h2><MessageCircle size={18}/> Live chat</h2><span className="chat-connection"><i className={chat.connected ? 'live-dot' : 'idle-dot'} aria-hidden="true"/>{chat.connected ? 'Connected' : 'Offline'}</span>
+      {closeChat && <Button type="button" className="room-chat-close" aria-label="Close chat" onClick={closeChat}><X size={18}/></Button>}
+    </div>
     {chat.error && <Notice text={chat.error} retry={chat.retry}/>}
     <div className="message-list" ref={list} aria-label="Messages" onScroll={() => {
       const node = list.current;
-      if (node) follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 120;
+      if (node) {
+        follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 120;
+        if (follow.current) { setUnread(0); if (latest) onRead?.(latest); }
+      }
     }}>
       {chat.cursor && <Button disabled={chat.loading} onClick={() => void chat.older()}>{chat.loading ? 'Loading…' : 'Load older messages'}</Button>}
-      {!chat.messages.length && !chat.pending.length && <Empty>{chat.connected ? 'No messages yet. Say hello!' : 'Chat messages appear after you connect.'}</Empty>}
-      {chat.messages.map(message => <ChatBubble message={message} own={own} chat={chat} key={message.id} reply={() => { setReply(message); input.current?.focus(); }}/>)}
+      {!chat.messages.length && !chat.pending.length && <div className="chat-empty">
+        <MessageCircle size={24} aria-hidden="true"/>
+        <p>{chat.connected ? 'No messages yet' : 'Chat is offline'}</p>
+        <small>{chat.connected ? 'Say hello to start the conversation.' : 'Messages will appear once you connect.'}</small>
+        {chat.connected && chat.participants.length <= 2 && <Button className="starter" onClick={() => { setContent(starter); input.current?.focus(); }}>{starter}</Button>}
+      </div>}
+      {chat.messages.map((message, index) => {
+        const previous = chat.messages[index - 1];
+        const separate = !previous || day(previous.createdAt) !== day(message.createdAt);
+        const grouped = !separate && previous.sender.guestId === message.sender.guestId &&
+          Date.parse(message.createdAt) - Date.parse(previous.createdAt) < 120_000;
+        const currentProfile = chat.profiles?.get(message.sender.guestId);
+        const sender = currentProfile && (currentProfile.settingsVersion ?? 0) >= (message.sender.settingsVersion ?? 0)
+          ? currentProfile : message.sender;
+        return <Fragment key={message.id}>{separate && <p className="chat-date"><time dateTime={message.createdAt}>{dayLabel(message.createdAt)}</time></p>}
+          <ChatBubble message={{ ...message, sender }}
+            own={own} chat={chat} grouped={grouped} parent={byId.get(message.replyTo?.id ?? '')}
+            reply={() => { setReply(message); input.current?.focus(); }}/>
+          {message.id === lastSeen && <small className="read-receipt">{groupChat ? 'Seen by all current members' : 'Seen'}</small>}</Fragment>;
+      })}
       {chat.pending.map(message => <article className="pending-message" key={message.clientMessageId}><p>{message.content}</p>
         <span>{message.failed ? 'Send failed' : 'Sending…'}</span>{message.failed && <Button disabled={!chat.connected} onClick={() => {
           const { failed: _failed, ...draft } = message;
           void chat.transmit(draft);
         }}>Retry</Button>}</article>)}
     </div>
-    {chat.typing.some(person => person.guestId !== own) && <p className="typing">{chat.typing.filter(person => person.guestId !== own).map(person => person.nickname).join(', ')} typing…</p>}
+    {unread > 0 && <Button className="jump-chat" onClick={() => {
+      if (list.current) list.current.scrollTop = list.current.scrollHeight;
+      follow.current = true;
+      setUnread(0);
+      if (latest) onRead?.(latest);
+    }}>{unread} new {unread === 1 ? 'message' : 'messages'} · Jump to latest</Button>}
+    <div className="chat-typing" role="status">{chat.typing.some(person => person.guestId !== own) &&
+      <p className="typing">{chat.typing.filter(person => person.guestId !== own).map(person => person.nickname).join(', ')} typing…</p>}</div>
     <form className="composer" onSubmit={event => {
       event.preventDefault();
-      const draft = sendInput.safeParse({ roomId, content, replyTo: reply?.id, clientMessageId: crypto.randomUUID() });
+      const draft = sendInput.safeParse({ roomId, content, replyTo: liveReply && !liveReply.deleted ? liveReply.id : undefined, clientMessageId: crypto.randomUUID() });
       if (!draft.success || !chat.connected) return;
       follow.current = true;
       void chat.transmit(draft.data);
@@ -74,7 +183,7 @@ function ChatPanel({ chat, roomId }: { chat: Chat; roomId: string }) {
       setReply(null);
       chat.typingEvent(false);
     }}>
-      {reply && <div className="reply-preview"><span>Replying to {reply.sender.nickname}</span><Button type="button" aria-label="Cancel reply" onClick={() => setReply(null)}><X size={16}/></Button></div>}
+      {liveReply && !liveReply.deleted && <div className="reply-preview"><span>Replying to {liveReply.sender.nickname} · {liveReply.content.slice(0, 65)}</span><Button type="button" aria-label="Cancel reply" onClick={() => setReply(null)}><X size={16}/></Button></div>}
       <div className="composer-row"><input ref={input} value={content} maxLength={1000} aria-label="Message" placeholder="Say something…" onChange={event => {
         setContent(event.target.value);
         if (Date.now() - lastTyping.current > 1500 || !event.target.value) {
@@ -102,22 +211,81 @@ function RoomContent({ roomId, recovering, recoveryError, retry }: { roomId: str
   const [category, setCategory] = useState('');
   const [social, setSocial] = useState<'friends' | Guest | null>(null);
   const [moderationOpen, setModerationOpen] = useState(false);
+  const [manage, setManage] = useState(() => new URLSearchParams(location.search).has('manage'));
+  const [shuffling, setShuffling] = useState(false);
+  const [password, setPassword] = useState('');
+  const [passwordRequired, setPasswordRequired] = useState(false);
+  const [roomInfoOpen, setRoomInfoOpen] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [navOpen, setNavOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [tabletChatHidden, setTabletChatHidden] = useState(false);
+  const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
+  const [statusTarget, setStatusTarget] = useState<HTMLDivElement | null>(null);
+  const [matchTarget, setMatchTarget] = useState<HTMLDivElement | null>(null);
+  const shell = useRef<HTMLElement>(null);
+  const chatSidebar = useRef<HTMLElement>(null);
+  const chatToggle = useRef<HTMLButtonElement>(null);
+  const tabletChatToggle = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const resize = () => {
+      if (viewport.scale === 1) shell.current?.style.setProperty('--room-height', viewport.height + 'px');
+    };
+    resize();
+    viewport.addEventListener('resize', resize);
+    return () => viewport.removeEventListener('resize', resize);
+  }, []);
+
+  useEffect(() => {
+    if (chatOpen && matchMedia('(max-width: 767px)').matches) {
+      chatSidebar.current?.querySelector<HTMLButtonElement>('.room-chat-close')?.focus();
+    }
+  }, [chatOpen]);
+
+  function closeChat() {
+    if (matchMedia('(min-width: 768px)').matches) {
+      setTabletChatHidden(true);
+      tabletChatToggle.current?.focus();
+    } else {
+      setChatOpen(false);
+      chatToggle.current?.focus();
+    }
+  }
+  const [invite] = useState(() => new URLSearchParams(location.hash.slice(1)).get('invite') ?? undefined);
+  const custom = roomId.startsWith('r-');
   const moderation = useQuery({ queryKey: ['moderation-access', guestId], enabled: !!guestId,
     queryFn: () => authorized<{ allowed: boolean }>('/moderation/access'), retry: false });
-  const room = useQuery({ queryKey: ['room', roomId], queryFn: () => request<Junction>('/junctions/' + roomId), retry: false });
+  const room = useQuery({ queryKey: ['room', roomId, guestId], queryFn: () => guestId
+    ? authorized<Junction>('/junctions/' + roomId) : request<Junction>('/junctions/' + roomId), retry: false, enabled: !recovering });
   const discovery = useQuery({ queryKey: ['discovery'], queryFn: () => request<{ rooms: Junction[] }>('/junctions'), retry: false });
   const chat = useChat(roomId, joined && !!guestId);
+  const canJoin = custom || room.isSuccess;
   useEffect(() => {
-    if (!guestId || !room.isSuccess) return;
+    if (!guestId || !canJoin) return;
     let disposed = false;
     setJoinError('');
-    void authorized('/junctions/' + roomId + '/join', 'POST').then(() => {
-      if (!disposed) setJoined(true);
+    void authorized('/junctions/' + roomId + '/join', 'POST', custom ? { password: password || undefined, invite } : {}).then(() => {
+      if (!disposed) {
+        setPasswordRequired(false);
+        if (custom) void room.refetch();
+        if (invite) history.replaceState(history.state, '', location.pathname + location.search);
+        const session = identity.getState().session;
+        if (session?.guest.guestId === guestId) identity.setState({ session: { ...session, guest: { ...session.guest,
+          recentRooms: [roomId, ...(session.guest.recentRooms ?? []).filter(value => value !== roomId)].slice(0, 8),
+        } } });
+        setJoined(true);
+      }
     }).catch(failure => {
-      if (!disposed) setJoinError(errorText(failure));
+      if (!disposed) {
+        setPasswordRequired(failure?.code === 'ROOM_PASSWORD_REQUIRED');
+        setJoinError(errorText(failure));
+      }
     });
     return () => { disposed = true; setJoined(false); };
-  }, [guestId, roomId, room.isSuccess, attempt]);
+  }, [guestId, roomId, canJoin, attempt]);
 
   async function leave(destination = '/') {
     if (leaving) return;
@@ -130,10 +298,23 @@ function RoomContent({ roomId, recovering, recoveryError, retry }: { roomId: str
     finally { setLeaving(false); }
   }
 
-  return <main className="room-shell">
-    <aside className="room-nav">
-      <Link to="/" onClick={event => { event.preventDefault(); void leave(); }}><Logo/></Link>
-      <Button onClick={() => void leave()} disabled={leaving}><ArrowLeft size={17}/> Back to Junctions</Button>
+  async function shuffleRoom() {
+    if (shuffling || leaving) return;
+    setShuffling(true);
+    try {
+      const next = await authorized<Junction>('/junctions/random?exclude=' + encodeURIComponent(roomId));
+      await leave('/junction/' + next.slug);
+    } catch (failure) { setToast(errorText(failure)); }
+    finally { setShuffling(false); }
+  }
+
+  return <main ref={shell} className="room-shell" data-nav-open={navOpen} data-chat-open={chatOpen} data-tablet-chat-hidden={tabletChatHidden}>
+    <aside id="room-navigation" className="room-nav glass-sidebar" aria-label="Junction navigation">
+      <Link to="/" aria-label="Junction home" onClick={event => { event.preventDefault(); void leave(); }}><Logo/></Link>
+      <nav aria-label="Room navigation">
+        <Button onClick={() => void leave()} disabled={leaving}><Compass size={17}/> Discover</Button>
+        <Button onClick={() => void leave('/messages')} disabled={leaving}><MessageCircle size={17}/> Messages</Button>
+      </nav>
       <Input value={city} onChange={event => setCity(event.target.value)} placeholder="Find a city" aria-label="Find a city"/>
       <select aria-label="Room category" value={category} onChange={event => setCategory(event.target.value)}>
         <option value="">All categories</option>{[...new Set(discovery.data?.rooms.map(entry => entry.category))].map(value => <option key={value}>{value}</option>)}
@@ -143,36 +324,81 @@ function RoomContent({ roomId, recovering, recoveryError, retry }: { roomId: str
     </aside>
     <div className="room-main">
       <header className="room-header">
-        <Button className="mobile-back" aria-label="Back to Junctions" onClick={() => void leave()} disabled={leaving}><ArrowLeft size={20}/></Button>
-        <div>{room.data && <Badge>{room.data.category}</Badge>}<h1>{room.data?.name ?? 'Junction'}</h1></div>
-        {guestId && <Button type="button" aria-label="Friends" onClick={() => setSocial('friends')}><Users size={17}/></Button>}
-        {moderation.data?.allowed && <Button onClick={() => setModerationOpen(true)}>Voice moderation</Button>}
-        <Button className="leave-room" onClick={() => void leave()} disabled={leaving}><LogOut size={18}/><span>{leaving ? 'Leaving…' : 'Leave Junction'}</span></Button>
+        <Button className="room-nav-toggle" aria-label="Toggle Junction navigation" aria-expanded={navOpen} aria-controls="room-navigation"
+          onClick={() => setNavOpen(open => !open)}><Menu size={19}/></Button>
+        <div className="room-heading"><h1>{room.data?.name ?? 'Junction'}</h1>
+          <div className="room-heading-meta">{room.data && <span>{room.data.city}</span>}<div className="room-voice-status" ref={setStatusTarget}/></div>
+        </div>
+        <div className="room-header-actions">
+          {room.data && <Button className="room-icon-button" aria-label="Room information" title="Room information" onClick={() => setRoomInfoOpen(true)}><Info size={18}/></Button>}
+          {guestId && <Disclosure label="Room actions" className="room-actions" icon={<Ellipsis size={19}/>} closeOnAction
+            indicator={chat.socialUnread && <i className="live-dot" aria-label="Unread social updates"/>}>
+            <Button type="button" onClick={() => { chat.readSocial(); setSocial('friends'); }}><Users size={17}/> Friends</Button>
+            <div className="room-match-entry" ref={setMatchTarget}/>
+            {joined && <Button type="button" disabled={leaving || shuffling} onClick={() => void shuffleRoom()}><Shuffle size={17}/> Shuffle Junction</Button>}
+            {moderation.data?.allowed && <Button onClick={() => setModerationOpen(true)}>Moderation</Button>}
+            {room.data?.canModerate && joined && <Button onClick={() => setManage(true)}>Manage room</Button>}
+          </Disclosure>}
+          {guest && <AccountMenu guest={guest} fail={setToast}/>}
+          <Button className="leave-room room-icon-button" aria-label={leaving ? 'Leaving Junction' : 'Leave Junction'} title="Leave Junction"
+            onClick={() => void leave()} disabled={leaving}><LogOut size={18}/></Button>
+        </div>
       </header>
-      {room.isPending && <Spinner label="Loading Junction"/>}
-      {room.isError && <Notice text={errorText(room.error)} retry={() => void room.refetch()}/>}
-      {recoveryError && <Notice text={recoveryError} retry={retry}/>}
-      {room.isSuccess && recovering && <Spinner label="Recovering guest session"/>}
-      {room.isSuccess && guestId && !joined && !joinError && <Spinner label="Joining Junction"/>}
-      {joinError && <Notice text={joinError} retry={() => retryJoin(value => value + 1)}/>}
-      {room.isSuccess && !recovering && !recoveryError && !guestId && <ProfileDialog close={() => void navigate('/')} complete={() => {}}/>}
-      {room.isSuccess && (
-        <details className="mobile-participants"><summary><Users size={16}/> {chat.connected ? chat.participants.length + ' online' : 'Presence unavailable'}</summary>
-          <ParticipantList guests={chat.participants} own={guestId} open={setSocial}/></details>
-      )}
-      {joined && guest && <>
-        <VoiceBoundary><Suspense fallback={<Spinner label="Loading voice controls"/>}>
-          <RoomVoice roomId={roomId} socket={leaving ? null : chat.voiceSocket} guest={guest} openProfile={setSocial}/>
-        </Suspense></VoiceBoundary>
-        <ChatPanel chat={chat} roomId={roomId}/>
-      </>}
+      <div className="room-workspace">
+        {room.isPending && <Spinner label="Loading Junction"/>}
+        {room.isError && !custom && <Notice text={errorText(room.error)} retry={() => void room.refetch()}/>}
+        {recoveryError && <Notice text={recoveryError} retry={retry}/>}
+        {room.isSuccess && recovering && <Spinner label="Recovering guest session"/>}
+        {room.isSuccess && guestId && !joined && !joinError && <Spinner label="Joining Junction"/>}
+        {joinError && <Notice text={joinError} retry={passwordRequired ? undefined : () => retryJoin(value => value + 1)}/>}
+        {passwordRequired && !joined && <form className="password-entry" onSubmit={event => { event.preventDefault(); retryJoin(value => value + 1); }}>
+          <label>Room password <Input type="password" autoComplete="off" maxLength={128} required value={password} onChange={event => setPassword(event.target.value)}/></label>
+          <Button className="primary">Join room</Button></form>}
+        {canJoin && !recovering && !recoveryError && !guestId && <ProfileDialog close={() => void navigate('/')} complete={() => {}}
+          accountNext={'/junction/' + roomId + (invite ? '#invite=' + invite : '')}/>}
+        {joined && guest && <>
+          {chat.activity && <div className="room-activity" role="status"><span>{chat.activity.nickname} joined the Junction.</span>
+            <Button aria-label="Dismiss room activity" onClick={chat.dismissActivity}><X size={15}/></Button></div>}
+          <VoiceBoundary><Suspense fallback={<Spinner label="Loading voice controls"/>}>
+            <RoomVoice roomId={roomId} socket={leaving ? null : chat.voiceSocket} guest={guest} openProfile={setSocial}
+              toolbarTarget={toolbarTarget} statusTarget={statusTarget} matchTarget={matchTarget}
+              aloneAction={room.data && room.data.visibility !== 'private' && <Button onClick={() => setInviteOpen(true)}>Invite someone</Button>}/>
+          </Suspense></VoiceBoundary>
+        </>}
+      </div>
+      {joined && guest && <footer className="room-toolbar">
+        <div className="room-voice-toolbar" ref={setToolbarTarget}/>
+        <button ref={chatToggle} type="button" className="button room-chat-toggle mobile-chat-toggle" aria-expanded={chatOpen} aria-controls="room-live-chat"
+          onClick={() => chatOpen ? closeChat() : setChatOpen(true)}><MessageCircle size={17}/> <span>Chat</span></button>
+        <button ref={tabletChatToggle} type="button" className="button room-chat-toggle tablet-chat-toggle" aria-expanded={!tabletChatHidden}
+          aria-controls="room-live-chat" onClick={() => setTabletChatHidden(hidden => !hidden)}><MessageCircle size={17}/> Chat</button>
+      </footer>}
     </div>
-    <aside className="room-info"><h2>Room information</h2><p>{room.data?.description}</p>
-      <h2><Users size={17}/> {chat.connected ? chat.participants.length + ' online' : 'Presence unavailable'}</h2>
-      <ParticipantList guests={chat.participants} own={guestId} open={setSocial}/>
-      <p className="room-status"><i className={chat.connected ? 'live-dot' : 'idle-dot'}/>{chat.connected ? 'Chat connected' : 'Chat offline'}</p>
-    </aside>
+    {joined && guest && <aside ref={chatSidebar} id="room-live-chat" className="room-chat" aria-label="Room chat" onKeyDown={event => {
+      if (event.key === 'Escape' && chatOpen && matchMedia('(max-width: 767px)').matches &&
+        !(event.target as HTMLElement).closest('dialog')) closeChat();
+    }}>
+      <ChatPanel chat={chat} roomId={roomId} closeChat={closeChat}/>
+    </aside>}
+    {inviteOpen && room.data?.visibility !== 'private' && <Dialog title="Invite someone" close={() => setInviteOpen(false)}>
+      <label>Room link <Input readOnly value={new URL('/junction/' + roomId, location.origin).href} onFocus={event => event.currentTarget.select()}/></label>
+    </Dialog>}
+    {roomInfoOpen && room.data && <Dialog title="Room information" close={() => setRoomInfoOpen(false)}>
+      {room.data.kind === 'custom' && <img className="room-cover" src={room.data.image} alt=""/>}
+      <h3 className="room-info-name">{room.data.name}</h3>
+      <p className="room-info-meta">{room.data.city} · {room.data.category}
+        {room.data.kind === 'custom' && ` · ${room.data.language} · ${room.data.capacity} seats · ${room.data.visibility === 'private' ? 'Invite only' : 'Public'}`}</p>
+      <p>{room.data.description}</p>
+      {room.data.topic && <p className="room-info-topic" data-theme={room.data.theme}>{room.data.topic}</p>}
+      <div className="room-info-roster"><p className="room-status"><i className={chat.connected ? 'live-dot' : 'idle-dot'} aria-hidden="true"/>
+        {chat.connected ? chat.participants.length + ' online' : 'Presence unavailable'}</p>
+        <ParticipantList guests={chat.participants} own={guestId} open={person => { setRoomInfoOpen(false); setSocial(person); }}/>
+        {joined && <Button aria-pressed={chat.activityEnabled} disabled={chat.savingActivity}
+          onClick={() => void chat.toggleActivity()}>Junction activity alerts</Button>}
+      </div>
+    </Dialog>}
     {moderationOpen && moderation.data?.allowed && <ModerationDialog roomId={roomId} close={() => setModerationOpen(false)}/>}
+    {manage && room.data && guestId && <ManageRoom room={room.data} people={chat.participants} own={guestId} close={() => setManage(false)} closed={() => void navigate('/')}/>}
     {guestId && social === 'friends' && <FriendsDialog close={() => setSocial(null)}/>}
     {guestId && social && social !== 'friends' && <GuestSocialDialog key={social.guestId} guest={social} roomId={roomId} close={() => setSocial(null)}/>}
     {toast && <Toast text={toast} close={() => setToast('')}/>}
@@ -180,9 +406,9 @@ function RoomContent({ roomId, recovering, recoveryError, retry }: { roomId: str
 }
 function ParticipantList({ guests, own, open }: { guests: Guest[]; own?: string; open: (guest: Guest) => void }) {
   return <ul className="participant-list">{guests.map(guest => <li key={guest.guestId}>
-    {guest.guestId === own ? <><Avatar avatar={guest.avatar}/>{guest.nickname}</> :
+    {guest.guestId === own ? <><Avatar avatar={guest.avatar} photo={guest.photo}/>{guest.nickname}</> :
       <button className="participant-profile" aria-label={'View profile for ' + guest.nickname} onClick={() => open(guest)}>
-        <Avatar avatar={guest.avatar}/>{guest.nickname}
+        <Avatar avatar={guest.avatar} photo={guest.photo}/>{guest.nickname}
       </button>}
   </li>)}</ul>;
 }

@@ -1,0 +1,11 @@
+# Guest and account authentication
+
+Junction supports guest entry, username/password accounts and conversion from an active guest. Usernames are lowercased and restricted to 3–24 letters, digits or underscores. Passwords require 12–128 characters. Authentication endpoints share a 10-attempt IP budget per 15 minutes. The Argon2id workload has a process-wide concurrency cap.
+
+Passwords use Node's built-in Argon2id with a random 16-byte salt, 19 MiB memory, two passes and parallelism one. Password hashes and SHA-256 recovery-code verifiers are excluded from default model reads. Recovery codes are generated from 32 random bytes, displayed once, and rotated on successful password changes or recovery. An email address is not collected. Losing both the password and the recovery code leaves no automated recovery path.
+
+Registration on an active guest requires the bearer and its matching refresh cookie. Conversion keeps the same guest UUID, profile, favorites, recent Junctions and social references. A sparse unique username index enforces account uniqueness. The upgrade clears the guest TTL and adjusts live relationship expiry. An account-to-account relationship has no guest TTL. When one person remains a guest, that guest's normal expiry still applies. A failed relationship expiry update retries at login. Upgrades cannot recover already expired guest relationships.
+
+Access JWTs and rotating HttpOnly cookies remain shared by guest and account flows. Sessions expire after seven days at most. Credentials have a version independent of session ID. Old sessions default to version zero and remain compatible until conversion, password change, recovery, or normal expiration. Changing a password or recovering increments the version to revoke all earlier credentials. Login and logout replace or revoke the current browser session. Guest logout revokes the temporary identity.
+
+Refresh checks the identity before replacing the browser credential. For three seconds after rotation, a concurrent request with the immediately preceding credential can retry while the new cookie arrives. An older or unrecognized cookie is cleared and the browser returns to signed-out browsing. Registered users can sign in again with their account.

@@ -15,6 +15,9 @@ const configuration = z.object({
   WEBRTC_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(3000).max(30000).default(15000),
   WEBRTC_AUDIO_BITRATE_BPS: z.coerce.number().int().min(16000).max(24000).default(20000),
   MODERATOR_GUEST_IDS: z.string().default(''),
+  ROOM_EMPTY_RETENTION_MS: z.coerce.number().int().min(1000).max(86400000).default(300000),
+  ROOM_CREATIONS_PER_DAY: z.coerce.number().int().min(1).max(25).default(5),
+  CUSTOM_ROOM_IDLE_MS: z.coerce.number().int().min(300000).max(604800000).default(86400000),
   TRUST_PROXY: z.coerce.number().int().min(0).default(0),
 });
 const parsed = configuration.safeParse(process.env);

@@ -9,7 +9,7 @@ import type { ClientEvents, Message, ServerEvents, Session } from '@junction/sha
 import { createApp } from '../apps/api/src/app.js';
 import { publicGuest } from '../apps/api/src/auth.js';
 import { seedCities } from '../apps/api/src/cities.js';
-import { Messages, models } from '../apps/api/src/models.js';
+import { Guests, Junctions, Messages, Sessions, VoiceReports, models } from '../apps/api/src/models.js';
 
 const database = process.env.TEST_MONGODB_URI;
 const prefix = '/api/v1';
@@ -64,7 +64,7 @@ describe.skipIf(!database)('real MongoDB REST and Socket.IO', () => {
       expect(await socket.timeout(3000).emitWithAck('room:join', { roomId })).toMatchObject({ ok: true });
       const denied = await socket.timeout(3000).emitWithAck('webrtc:join', { roomId, directConsent: false });
       expect(denied).toMatchObject({ ok: false, error: { code: 'VOICE_CONSENT_REQUIRED' } });
-      const input = { roomId, directConsent: true };
+      const input = { roomId, directConsent: true, screenCapable: true };
       const reservation = await socket.timeout(3000).emitWithAck('webrtc:join', input);
       if (!reservation.ok) throw Error(reservation.error.message);
       const { ownPeerId: peerId } = reservation.data;
@@ -75,6 +75,14 @@ describe.skipIf(!database)('real MongoDB REST and Socket.IO', () => {
     const a = await actor('Voice Alpha', room.roomId);
     const b = await actor('Voice Bravo', room.roomId);
     const c = await actor('Voice Charlie', city.roomId);
+    const screen = await a.socket.timeout(3000).emitWithAck('screen:request', { peerId: a.peerId });
+    if (!screen.ok) throw Error(screen.error.message);
+    expect(await b.socket.timeout(3000).emitWithAck('screen:request', { peerId: b.peerId })).toMatchObject({ ok: false, error: { code: 'SCREEN_BUSY' } });
+    expect(await c.socket.timeout(3000).emitWithAck('screen:started', { peerId: a.peerId, shareId: screen.data.shareId, audio: false })).toMatchObject({ ok: false });
+    const visible = new Promise<Parameters<ServerEvents['webrtc:peers']>[0]>(resolve => b.socket.once('webrtc:peers', resolve));
+    expect(await a.socket.timeout(3000).emitWithAck('screen:started', { peerId: a.peerId, shareId: screen.data.shareId, audio: false })).toMatchObject({ ok: true });
+    expect((await visible).screen).toMatchObject({ peerId: a.peerId, audio: false });
+    expect(await a.socket.timeout(3000).emitWithAck('screen:stopped', { peerId: a.peerId, shareId: screen.data.shareId })).toMatchObject({ ok: true });
     const send = (target: string) => ({ peerId: a.peerId, target, signalId: randomUUID(), signal: {
       type: 'candidate' as const, candidate: 'candidate:1 1 udp 1 unit.local 1234 typ host',
       sdpMid: '0', sdpMLineIndex: 0, usernameFragment: null,
@@ -117,7 +125,13 @@ describe.skipIf(!database)('real MongoDB REST and Socket.IO', () => {
     const rotated = await agent.post(prefix + '/auth/refresh').set(csrf).send({}).expect(200);
     expect(rotated.body.guest).toEqual(first.body.guest);
     expect(rotated.get('set-cookie')).not.toEqual(first.get('set-cookie'));
-    await http.post(prefix + '/auth/refresh').set(csrf).set('Cookie', first.get('set-cookie')![0].split(';')[0]).send({}).expect(409);
+    const staleCookie = first.get('set-cookie')![0].split(';')[0];
+    await http.post(prefix + '/auth/refresh').set(csrf).set('Cookie', staleCookie).send({}).expect(409)
+      .expect(response => expect(response.get('set-cookie')).toBeUndefined());
+    await Sessions.updateOne({ guestId: first.body.guest.guestId }, { $set: { lastUsedAt: new Date(Date.now() - 10_000) } });
+    await http.post(prefix + '/auth/refresh').set(csrf).set('Cookie', staleCookie).send({}).expect(401)
+      .expect(response => expect(response.get('set-cookie')?.[0]).toMatch(/^junction_refresh=;/));
+    await agent.post(prefix + '/auth/refresh').set(csrf).send({}).expect(200);
     const a: Session = rotated.body;
     const b: Session = (await http.post(prefix + '/auth/guest').set(csrf).send({}).expect(201)).body;
     const left = await socketFor(a);
@@ -188,5 +202,170 @@ describe.skipIf(!database)('real MongoDB REST and Socket.IO', () => {
     expect((await http.get(prefix + '/friends').set(bearer(alice)).expect(200)).body.people).toEqual([]);
     await http.post(request).set(bearer(bob)).send({ recipientId: alice.guest.guestId }).expect(403);
     await http.get(prefix + '/users/' + alice.guest.guestId + '/profile').set(bearer(bob)).expect(404);
+  }, 25_000);
+
+  it('upgrades a guest in place, logs in on another device, and rotates credentials on recovery', async () => {
+    const browser = supertest.agent(app);
+    const guest: Session = (await browser.post(prefix + '/auth/guest').set(csrf).send({ nickname: 'Existing Guest', avatar: 'moon' }).expect(201)).body;
+    await browser.patch(prefix + '/auth/profile').set(bearer(guest))
+      .send({ nickname: 'Existing Guest', avatar: 'moon', bio: 'Existing bio', favoriteRooms: ['hyderabad'] }).expect(200);
+    const creds = { username: 'upgrade_case', password: 'a secure initial password' };
+    const upgraded = (await browser.post(prefix + '/auth/register').set(bearer(guest)).send({ ...creds, confirm: creds.password }).expect(201)).body;
+    expect(upgraded).toMatchObject({ guest: { guestId: guest.guest.guestId, nickname: 'Existing Guest', username: creds.username,
+      bio: 'Existing bio', favoriteRooms: ['hyderabad'] }, recoveryCode: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) });
+    await http.get(prefix + '/auth/session').set(bearer(guest)).expect(401);
+    const row = await Guests.findOne({ guestId: guest.guest.guestId }).select('+passwordHash +recoveryHash').lean();
+    expect(row).toMatchObject({ passwordHash: expect.stringMatching(/^argon2id-v1:/), recoveryHash: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    expect(row?.expiresAt).toBeUndefined();
+    const second = supertest.agent(app);
+    await second.post(prefix + '/auth/login').set(csrf).send({ ...creds, password: 'wrong password' }).expect(401);
+    const signedIn = (await second.post(prefix + '/auth/login').set(csrf).send(creds).expect(200)).body;
+    expect(signedIn.guest.guestId).toBe(guest.guest.guestId);
+    const recovered = (await second.post(prefix + '/auth/recover').set(csrf)
+      .send({ username: creds.username, recoveryCode: upgraded.recoveryCode, password: 'a new secure password' }).expect(200)).body;
+    expect(recovered.recoveryCode).not.toBe(upgraded.recoveryCode);
+    await http.get(prefix + '/auth/session').set(bearer(signedIn)).expect(401);
+    await http.post(prefix + '/auth/recover').set(csrf)
+      .send({ username: creds.username, recoveryCode: upgraded.recoveryCode, password: 'another secure password' }).expect(401);
+  }, 25_000);
+
+  it('keeps active chat, edits and deletes messages, and purges old generations without deleting evidence', async () => {
+    const roomId = 'pune';
+    const a = (await http.post(prefix + '/auth/guest').set(csrf).send({ nickname: 'Writer', avatar: 'moon' }).expect(201)).body as Session;
+    const b = (await http.post(prefix + '/auth/guest').set(csrf).send({ nickname: 'Reader', avatar: 'moon' }).expect(201)).body as Session;
+    const enter = async (session: Session, socket?: Client) => {
+      await http.post(prefix + '/junctions/' + roomId + '/join').set(bearer(session)).send({}).expect(200);
+      const client = socket ?? await socketFor(session);
+      expect(await client.timeout(3000).emitWithAck('room:join', { roomId })).toMatchObject({ ok: true });
+      return client;
+    };
+    const first = await enter(a);
+    const second = await enter(b);
+    const meta = { roomId, clientMessageId: randomUUID(), content: 'Original test message' };
+    const result = await first.timeout(3000).emitWithAck('message:send', meta);
+    if (!result.ok) throw Error(result.error.message);
+    const message = result.data;
+    const reaction = { roomId, messageId: message.id, emoji: '❤️' as const };
+    expect(await second.timeout(3000).emitWithAck('message:reaction', reaction)).toMatchObject({ ok: true, data: { reactions: { '❤️': [b.guest.guestId] } } });
+    expect(await second.timeout(3000).emitWithAck('message:reaction', { ...reaction, emoji: '😂' }))
+      .toMatchObject({ ok: true, data: { reactions: { '😂': [b.guest.guestId] } } });
+    expect((await Messages.findById(message.id).lean())?.reactions).toHaveLength(1);
+    const edited = new Promise<Message>(resolve => second.once('message:updated', resolve));
+    await http.patch(prefix + '/messages/' + message.id).set(bearer(a)).send({ roomId, content: 'Edited message' }).expect(200);
+    expect(await edited).toMatchObject({ content: 'Edited message', editedAt: expect.any(String) });
+    await http.post(prefix + '/junctions/' + roomId + '/reports').set(bearer(b))
+      .send({ targetId: a.guest.guestId, messageId: message.id, reason: 'Evidence retention test' }).expect(201);
+    await http.delete(prefix + '/messages/' + message.id + '?roomId=' + roomId).set(bearer(b)).expect(403);
+    await http.delete(prefix + '/messages/' + message.id + '?roomId=' + roomId).set(bearer(a)).expect(200);
+    const { retention } = createApp();
+    expect((await Messages.findById(message.id).lean())?.isDeleted).toBe(true);
+    await Promise.all([a, b].map(session => http.post(prefix + '/junctions/' + roomId + '/leave').set(bearer(session)).send({}).expect(200)));
+    await enter(a, first);
+    expect(await Messages.exists({ _id: message.id })).toBeTruthy();
+    await http.post(prefix + '/junctions/' + roomId + '/leave').set(bearer(a)).send({}).expect(200);
+    await Junctions.updateOne({ slug: roomId }, { $set: { chatEmptyAt: new Date(Date.now() - 2 * 86400_000) } });
+    await retention.sweep(); // A fresh application instance reconciles the persisted empty timestamp.
+    expect(await Messages.exists({ _id: message.id })).toBeNull();
+    expect(await VoiceReports.exists({ messageId: message.id, evidence: 'Edited message' })).toBeTruthy();
+    await enter(a, first);
+    const newMessage = await first.timeout(3000).emitWithAck('message:send', { ...meta, clientMessageId: randomUUID() });
+    expect(newMessage).toMatchObject({ ok: true, data: { generation: (message.generation ?? 0) + 1 } });
+    first.disconnect();
+    second.disconnect();
+  }, 25_000);
+
+  it('admits public rooms atomically, validates invite and password separately, and scopes room management to owners', async () => {
+    const users = await Promise.all(Array.from({ length: 6 }, (_, i) => http.post(prefix + '/auth/guest').set(csrf)
+      .send({ nickname: 'Room Guest ' + i, avatar: 'moon' }).expect(201).then(result => result.body as Session)));
+    const [owner, invited, outsider] = users;
+    const draft = { name: 'Evening Chai', city: 'hyderabad', description: 'A test room', visibility: 'public', capacity: 4,
+      category: 'General Talk', language: 'English', theme: 'Moss' };
+    const create = (settings: object) => http.post(prefix + '/custom-rooms').set(bearer(owner)).send(settings).expect(201);
+    const publicId: string = (await create(draft)).body.roomId;
+    const privateId: string = (await create({ ...draft, visibility: 'private', password: 'a private passphrase' })).body.roomId;
+    const listing = (await http.get(prefix + '/junctions').expect(200)).body.rooms as { slug: string }[];
+    expect(listing.some(item => item.slug === publicId)).toBe(true);
+    expect(listing.some(item => item.slug === privateId)).toBe(false);
+    const afterPage = (await http.get(prefix + '/junctions').query({ after: publicId }).expect(200)).body;
+    expect(afterPage.rooms.every((item: { slug: string }) => item.slug > publicId)).toBe(true);
+    await http.get(prefix + '/junctions').query({ after: { bad: 'cursor' } }).expect(400);
+    await Junctions.updateOne({ slug: publicId }, { $addToSet: { moderatorIds: invited.guest.guestId } });
+    const moderated = await http.get(prefix + '/custom-rooms/mine').set(bearer(invited)).expect(200);
+    expect(moderated.body).toEqual([expect.objectContaining({ slug: publicId, owner: false, capacity: 4, online: 0 })]);
+    await http.get(prefix + '/junctions/' + privateId).expect(404);
+    await http.get(prefix + '/junctions/' + privateId + '/messages').set(bearer(outsider)).expect(404);
+    const unknown = await socketFor(outsider);
+    expect(await unknown.timeout(3000).emitWithAck('room:join', { roomId: privateId })).toMatchObject({ ok: false });
+    const invite = (await http.post(prefix + '/custom-rooms/' + privateId + '/invite').set(bearer(owner)).send({ bypass: false }).expect(200)).body.token;
+    const enter = (id: string, session: Session, body = {}) => http.post(prefix + '/junctions/' + id + '/join').set(bearer(session)).send(body);
+    await http.post(prefix + '/custom-rooms/' + privateId + '/verify').set(bearer(invited))
+      .send({ invite, password: 'a private passphrase' }).expect(200);
+    await http.get(prefix + '/junctions/' + privateId).set(bearer(invited)).expect(404);
+    await enter(privateId, invited, { invite, password: 'incorrect' }).expect(403);
+    await enter(privateId, invited, { invite, password: 'a private passphrase' }).expect(200);
+    await http.delete(prefix + '/custom-rooms/' + privateId + '/invite').set(bearer(owner)).expect(200);
+    await enter(privateId, outsider, { invite, password: 'a private passphrase' }).expect(404);
+    await http.patch(prefix + '/custom-rooms/' + publicId).set(bearer(outsider)).send({ name: 'Bad update' }).expect(404);
+    await http.patch(prefix + '/custom-rooms/' + publicId).set(bearer(owner)).send({ name: 'Evening Talks' }).expect(200);
+    await enter(publicId, owner).expect(200);
+    const joins = await Promise.all(users.slice(1).map(session => enter(publicId, session).then(result => result.status)));
+    expect(joins.sort()).toEqual([200, 200, 200, 409, 409]);
+    const random = await http.get(prefix + '/junctions/random').query({ exclude: 'hyderabad' }).set(bearer(outsider)).expect(200);
+    expect([privateId, publicId, 'hyderabad']).not.toContain(random.body.slug);
+    const ownerSocket = await socketFor(owner);
+    expect(await ownerSocket.timeout(3000).emitWithAck('room:join', { roomId: publicId })).toMatchObject({ ok: true });
+    await http.delete(prefix + '/custom-rooms/' + publicId).set(bearer(owner)).expect(200);
+    await http.get(prefix + '/junctions/' + publicId).expect(404);
+    ownerSocket.disconnect();
+    unknown.disconnect();
+  }, 25_000);
+
+  it('delivers direct messages, tracks read receipts, authorizes calls and revokes private access on blocking', async () => {
+    const users = await Promise.all(Array.from({ length: 3 }, (_, i) => http.post(prefix + '/auth/guest').set(csrf)
+      .send({ nickname: 'Chat User ' + i, avatar: 'moon' }).expect(201).then(result => result.body as Session)));
+    const [alice, bob, outsider] = users;
+    const [a, b, c] = await Promise.all(users.map(socketFor));
+    for (const [client, session] of [[a, alice], [b, bob]] as const) {
+      await http.post(prefix + '/junctions/vizag/join').set(bearer(session)).send({}).expect(200);
+      expect(await client.timeout(3000).emitWithAck('room:join', { roomId: 'vizag' })).toMatchObject({ ok: true });
+    }
+    const requested = await http.post(prefix + '/friends/requests').set(bearer(alice)).send({ recipientId: bob.guest.guestId }).expect(200);
+    await http.post(prefix + '/friends/requests/' + requested.body.friendship.id + '/accept').set(bearer(bob)).send({}).expect(200);
+    const direct = (await http.post(prefix + '/conversations').set(bearer(alice)).send({ kind: 'direct', guestId: bob.guest.guestId }).expect(200)).body.roomId as string;
+    expect((await http.post(prefix + '/conversations').set(bearer(bob)).send({ kind: 'direct', guestId: alice.guest.guestId }).expect(200)).body.roomId).toBe(direct);
+    const group = (await http.post(prefix + '/conversations').set(bearer(alice))
+      .send({ kind: 'group', name: 'Coffee Group', avatar: 'moon', members: [bob.guest.guestId] }).expect(201)).body.roomId as string;
+    await http.patch(prefix + '/conversations/' + group + '/members').set(bearer(bob))
+      .send({ action: 'add', guestId: outsider.guest.guestId }).expect(403);
+    await http.get(prefix + '/junctions/' + direct + '/messages').set(bearer(outsider)).expect(404);
+    expect(await c.timeout(3000).emitWithAck('room:join', { roomId: direct })).toMatchObject({ ok: false });
+    for (const socket of [a, b]) expect(await socket.timeout(3000).emitWithAck('room:join', { roomId: direct })).toMatchObject({ ok: true });
+    const delivered = new Promise<Message>(resolve => b.once('message:new', resolve));
+    const notified = new Promise<Parameters<ServerEvents['notification:message']>[0]>(resolve => b.once('notification:message', resolve));
+    const sent = await a.timeout(3000).emitWithAck('message:send', { roomId: direct, clientMessageId: randomUUID(), content: 'Private hello' });
+    if (!sent.ok) throw Error(sent.error.message);
+    expect(await delivered).toMatchObject({ content: 'Private hello' });
+    expect(await notified).toEqual({ id: sent.data.id, kind: 'privateMessages' });
+    const inbox = await http.get(prefix + '/conversations').set(bearer(bob)).expect(200);
+    expect(inbox.body).toEqual(expect.arrayContaining([expect.objectContaining({ id: direct, unread: 1 })]));
+    await http.post(prefix + '/conversations/' + direct + '/read').set(bearer(bob)).send({ messageId: sent.data.id }).expect(200);
+    const after = await http.get(prefix + '/conversations').set(bearer(alice)).expect(200);
+    expect(after.body).toEqual(expect.arrayContaining([expect.objectContaining({ id: direct, peerRead: sent.data.id })]));
+    expect(await a.timeout(3000).emitWithAck('webrtc:join', { roomId: direct, directConsent: true })).toMatchObject({ ok: false });
+    const ringing = new Promise<Parameters<ServerEvents['match:state']>[0]>(resolve => b.once('match:state', resolve));
+    expect(await a.timeout(3000).emitWithAck('call:offer', { roomId: direct, directConsent: true })).toMatchObject({ ok: true });
+    const offered = await ringing;
+    if (offered.status !== 'offered') throw Error('Call was not offered.');
+    expect(await b.timeout(3000).emitWithAck('match:accept', { id: offered.id, directConsent: true })).toMatchObject({ ok: true });
+    expect(await a.timeout(3000).emitWithAck('webrtc:join', { roomId: direct, directConsent: true, matchId: offered.id })).toMatchObject({ ok: true });
+    await http.patch(prefix + '/conversations/' + group + '/members').set(bearer(alice))
+      .send({ action: 'remove', guestId: bob.guest.guestId }).expect(200);
+    await http.get(prefix + '/junctions/' + group + '/messages').set(bearer(bob)).expect(404);
+    await http.patch(prefix + '/conversations/' + group + '/members').set(bearer(alice)).send({ action: 'leave' }).expect(200);
+    expect(await Junctions.exists({ slug: group, isActive: true })).toBeNull();
+    await http.post(prefix + '/users/' + bob.guest.guestId + '/block').set(bearer(alice)).send({}).expect(200);
+    await http.get(prefix + '/junctions/' + direct + '/messages').set(bearer(bob)).expect(404);
+    expect(await Messages.exists({ _id: sent.data.id })).toBeTruthy();
+    for (const socket of [a, b, c]) socket.disconnect();
   }, 25_000);
 });

@@ -4,14 +4,32 @@ test.skip(!process.env.TEST_WEB_URL, 'Set TEST_WEB_URL to a running deployment o
 
 async function join(page: Page, name: string) {
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Every city has a conversation. Find yours.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Find your people.' })).toBeVisible();
   await expect(page.locator('.junction-card')).toHaveCount(8);
   await page.getByRole('button', { name: 'Join Hyderabad Junction' }).click();
   await page.getByLabel('Nickname').fill(name);
   await page.getByRole('button', { name: 'moon' }).click();
   await page.getByRole('button', { name: 'Continue to Junction' }).click();
   await expect(page.getByRole('heading', { name: 'Hyderabad Junction' })).toBeVisible();
+  await expect(page.locator('.room-chat')).toBeAttached();
+}
+
+async function openChat(page: Page) {
+  const toggle = page.getByRole('button', { name: 'Chat', exact: true });
+  if (await toggle.isVisible() && await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
   await expect(page.getByLabel('Message')).toBeVisible();
+}
+
+async function closeChat(page: Page) {
+  const close = page.getByRole('button', { name: 'Close chat' });
+  if (await close.isVisible()) await close.click();
+}
+
+async function expectOnline(page: Page, count: number) {
+  await page.getByRole('button', { name: 'Room information' }).click();
+  const info = page.getByRole('dialog', { name: 'Room information' });
+  await expect(info.getByText(count + ' online', { exact: true })).toBeVisible();
+  await info.getByRole('button', { name: 'Close', exact: true }).click();
 }
 
 test('two guest contexts exchange chat and recover after reload', async ({ page, browser }) => {
@@ -20,12 +38,12 @@ test('two guest contexts exchange chat and recover after reload', async ({ page,
     const peer = await second.newPage();
     await join(page, 'First Guest');
     await join(peer, 'Second Guest');
-    await expect(page.getByText('2 online', { exact: true }).filter({ visible: true })).toBeVisible();
-    const mobileRoster = page.locator('.mobile-participants summary');
-    if (await mobileRoster.isVisible()) await mobileRoster.click();
+    await page.getByRole('button', { name: 'Room information' }).click();
+    await expect(page.getByRole('dialog', { name: 'Room information' }).getByText('2 online', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'View profile for Second Guest' }).click();
     await page.getByRole('button', { name: 'Add friend' }).click();
     await expect(page.getByText('Request sent', { exact: true })).toBeVisible();
+    await peer.getByLabel('Room actions', { exact: true }).click();
     await peer.getByRole('button', { name: 'Friends', exact: true }).click();
     const friendsDialog = peer.getByRole('dialog', { name: 'Friends' });
     await friendsDialog.getByRole('button', { name: 'Requests', exact: true }).click();
@@ -33,13 +51,17 @@ test('two guest contexts exchange chat and recover after reload', async ({ page,
     await expect(page.getByRole('button', { name: 'Remove friend', exact: true })).toBeVisible();
     await friendsDialog.getByRole('button', { name: 'Close', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
+    await openChat(page);
+    await openChat(peer);
     const text = 'Hello Junction ' + Date.now();
     await page.getByLabel('Message').fill(text);
     await page.getByRole('button', { name: 'Send message' }).click();
     await expect(peer.getByText(text, { exact: true })).toBeVisible();
     const source = (tab: Page) => tab.locator('.message').filter({ has: tab.getByText(text, { exact: true }) });
-    await source(peer).getByRole('button', { name: 'React 👍' }).click();
+    await source(peer).getByLabel('Message actions', { exact: true }).click();
+    await source(peer).getByRole('button', { name: 'Choose reaction 👍' }).click();
     await expect(source(page).getByRole('button', { name: 'React 👍' })).toHaveText('👍 1');
+    await source(peer).getByLabel('Message actions', { exact: true }).click();
     await source(peer).getByRole('button', { name: 'Reply to First Guest' }).click();
     const reply = 'Reply ' + Date.now();
     await peer.getByLabel('Message').fill(reply);
@@ -47,15 +69,19 @@ test('two guest contexts exchange chat and recover after reload', async ({ page,
     const receivedReply = page.locator('.message').filter({ has: page.getByText(reply, { exact: true }) });
     await expect(receivedReply.locator('blockquote')).toContainText(text);
     await peer.reload();
+    await expect(peer.locator('.room-chat')).toBeAttached();
+    await openChat(peer);
     await expect(peer.getByText(text, { exact: true })).toBeVisible();
     await expect(source(peer).getByRole('button', { name: 'React 👍' })).toHaveAttribute('aria-pressed', 'true');
-    await expect(peer.getByText('2 online', { exact: true }).filter({ visible: true })).toBeVisible();
+    await closeChat(peer);
+    await closeChat(page);
+    await expectOnline(peer, 2);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await peer.getByRole('button', { name: 'Leave Junction' }).click();
     await expect(peer).toHaveURL(/\/$/);
-    await expect(page.getByText('1 online', { exact: true }).filter({ visible: true })).toBeVisible();
+    await expectOnline(page, 1);
     await peer.getByRole('button', { name: 'Join Hyderabad Junction' }).click();
-    await expect(page.getByText('2 online', { exact: true }).filter({ visible: true })).toBeVisible();
+    await expectOnline(page, 2);
   } finally { await second.close(); }
 });
 
@@ -85,6 +111,14 @@ test('WebRTC connects and publishes only on request', async ({ page, browser }) 
     await expect(page.getByText(/can reveal your public IP address/)).toBeVisible();
     await expect(page.locator('.voice-people')).toHaveCount(0);
     await page.getByRole('button', { name: 'Accept and enable voice' }).click();
+    await expect(page.getByText('1 in voice', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('Playback volume')).toBeHidden();
+    const voiceSettings = page.getByLabel('Voice settings', { exact: true });
+    await voiceSettings.click();
+    await expect(page.getByLabel('Playback volume')).toBeVisible();
+    await page.getByLabel('Voice quality').selectOption('saver');
+    await page.getByLabel('Voice quality').press('Escape');
+    await expect(voiceSettings).toBeFocused();
     await join(peer, 'Voice Second');
     await peer.getByRole('button', { name: 'Accept and enable voice' }).click();
     const people = (tab: Page) => tab.locator('.voice-people');
@@ -111,13 +145,20 @@ test('WebRTC connects and publishes only on request', async ({ page, browser }) 
     await peer.getByRole('button', { name: 'Leave voice', exact: true }).click();
     await expect(people(page).getByText('Voice Second', { exact: true })).toHaveCount(0);
     const text = 'Still in text chat ' + Date.now();
+    await openChat(peer);
+    await openChat(page);
     await peer.getByLabel('Message').fill(text);
     await peer.getByRole('button', { name: 'Send message' }).click();
     await expect(page.getByText(text, { exact: true })).toBeVisible();
+    await closeChat(peer);
+    await closeChat(page);
     await peer.getByRole('button', { name: 'Rejoin Voice' }).click();
     await expect(people(page).getByText('Voice Second', { exact: true })).toBeVisible();
     await expect(peer.getByRole('button', { name: 'Unmute microphone' })).toBeEnabled();
-    for (const tab of [page, peer]) await tab.getByRole('button', { name: 'Find a private voice match' }).click();
+    for (const tab of [page, peer]) {
+      await tab.getByLabel('Room actions', { exact: true }).click();
+      await tab.getByRole('button', { name: 'Find a private voice match' }).click();
+    }
     await page.getByRole('button', { name: 'Accept match' }).click();
     await expect(page.getByText('Waiting for Voice Second')).toBeVisible();
     await peer.getByRole('button', { name: 'Accept match' }).click();

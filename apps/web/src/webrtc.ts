@@ -1,5 +1,6 @@
-import type { IceSettings, ServerEvents, VoicePeer, VoiceSnapshot } from '@junction/shared';
+import type { IceSettings, ScreenShare, ServerEvents, VoicePeer, VoiceSnapshot } from '@junction/shared';
 import { outcome, type ChatSocket } from './chat';
+import { ScreenCapture, type ScreenCaptureView, type ScreenQuality } from './screen-capture';
 
 type Signal = Parameters<ServerEvents['webrtc:signal']>[0]['signal'];
 export type PeerView = VoicePeer & { connection: RTCPeerConnectionState; speaking: boolean };
@@ -7,12 +8,17 @@ type Peer = {
   pc: RTCPeerConnection; info: VoicePeer; initiator: boolean; sender?: RTCRtpSender; audio?: HTMLAudioElement;
   candidates: RTCIceCandidateInit[]; operations: Promise<void>; timer?: number; retry?: number;
   restarted: boolean; wasConnected: boolean; remoteSpeaking: boolean;
+  mic?: RTCRtpTransceiver; display?: RTCRtpTransceiver; displayAudio?: RTCRtpTransceiver;
+  incomingVideo?: MediaStreamTrack; incomingDisplayAudio?: MediaStreamTrack;
+  screenSample?: { timestamp: number; bytes: number; shareId: string };
 };
-export type VoiceMetrics = { sentBytes: number; receivedBytes: number; sentPackets: number; receivedPackets: number; rttMs: number | null };
+export type VoiceMetrics = { sentBytes: number; receivedBytes: number; sentPackets: number; receivedPackets: number; rttMs: number | null; screenKbps: number | null };
+export type ScreenView = { id: string; sharer: VoicePeer; video?: MediaStreamTrack; audio?: MediaStreamTrack; audioActive: boolean; local: boolean };
 export type MeshState = {
   space: number; people: PeerView[]; playback: boolean; microphone: boolean; hand: boolean; speaking: boolean;
   connection: 'Listening' | 'Connecting' | 'Connected' | 'Reconnecting' | 'Connection failed';
   metrics: VoiceMetrics;
+  capture: ScreenCaptureView; screen?: ScreenView;
 };
 
 export class VoiceMesh {
@@ -23,25 +29,36 @@ export class VoiceMesh {
   private initialized = false;
   private playbackBlocked = new Set<string>();
   private speaker = true;
+  private outputDeviceId = '';
   private volume = 1;
   private hand = false;
   private speaking = false;
   private statsBusy = false;
   private timer: number;
   private samples = 0;
-  private metrics: VoiceMetrics = { sentBytes: 0, receivedBytes: 0, sentPackets: 0, receivedPackets: 0, rttMs: null };
+  private metrics: VoiceMetrics = { sentBytes: 0, receivedBytes: 0, sentPackets: 0, receivedPackets: 0, rttMs: null, screenKbps: null };
+  private voiceMembers: VoicePeer[] = [];
+  private sharing?: ScreenShare;
+  private screenCapture: ScreenCapture;
 
   constructor(
     private socket: ChatSocket, private ownId: string, private settings: IceSettings,
     private update: (state: MeshState) => void, private error: (message: string) => void,
     private space: number,
   ) {
+    this.screenCapture = new ScreenCapture(socket, ownId, () => this.updateSharing(), error);
     this.timer = window.setInterval(() => { void this.sample(); }, 350);
   }
+
+  startScreen(quality: ScreenQuality, audio: boolean) { return this.screenCapture.start(quality, audio); }
+  stopScreen() { this.screenCapture.stop(); }
 
   reconcile(snapshot: VoiceSnapshot) {
     if (this.disposed || snapshot.ownPeerId !== this.ownId) return;
     this.initialized = true;
+    if (this.sharing?.shareId !== snapshot.screen?.shareId) this.metrics = { ...this.metrics, screenKbps: null };
+    this.sharing = snapshot.screen;
+    this.voiceMembers = snapshot.peers;
     this.hand = snapshot.peers.find(person => person.peerId === this.ownId)?.hand ?? false;
     const remote = snapshot.peers.filter(person => person.peerId !== this.ownId);
     const ids = new Set(remote.map(person => person.peerId));
@@ -69,7 +86,15 @@ export class VoiceMesh {
       : peers.every(peer => peer.pc.connectionState === 'connected') ? 'Connected'
       : peers.some(peer => peer.pc.connectionState === 'closed' || peer.pc.connectionState === 'failed' && !peer.timer) ? 'Connection failed'
       : peers.some(peer => peer.wasConnected || peer.restarted) ? 'Reconnecting' : 'Connecting';
-    this.update({ space: this.space, people, connection, playback: this.playbackBlocked.size === 0,
+    const capture = this.screenCapture.view;
+    const active = this.sharing?.peerId === this.ownId && this.sharing.shareId !== capture.shareId ? undefined : this.sharing;
+    const sharer = active && this.voiceMembers.find(person => person.peerId === active.peerId);
+    const remote = sharer && this.peers.get(sharer.peerId);
+    const screen = sharer && active ? {
+      id: active.shareId, sharer, local: sharer.peerId === this.ownId, video: sharer.peerId === this.ownId ? capture.video : remote?.incomingVideo,
+      audio: active.audio ? remote?.incomingDisplayAudio : undefined, audioActive: active.audio,
+    } : undefined;
+    this.update({ space: this.space, people, connection, playback: this.playbackBlocked.size === 0, capture, screen,
       microphone: this.track?.readyState === 'live' && this.track.enabled, hand: this.hand,
       speaking: this.speaking && !!this.track?.enabled, metrics: this.metrics });
   }
@@ -81,11 +106,17 @@ export class VoiceMesh {
     }));
   }
 
+  private updateSharing() {
+    if (this.disposed) return;
+    for (const peer of this.peers.values()) this.serial(peer, () => this.attachDisplay(peer));
+    this.publish();
+  }
+
   private serial(peer: Peer, operation: () => Promise<void>) {
     peer.operations = peer.operations.then(async () => {
       if (!this.disposed && this.peers.get(peer.info.peerId) === peer && peer.pc.signalingState !== 'closed') await operation();
     }).catch(() => {
-      if (!this.disposed && this.peers.get(peer.info.peerId) === peer) this.error('A voice peer could not negotiate audio. Retry if it does not recover.');
+      if (!this.disposed && this.peers.get(peer.info.peerId) === peer) this.error('A peer could not negotiate voice or screen media. Retry if it does not recover.');
     });
   }
 
@@ -101,8 +132,16 @@ export class VoiceMesh {
         sdpMid: candidate.sdpMid, sdpMLineIndex: candidate.sdpMLineIndex,
         usernameFragment: candidate.usernameFragment ?? null }).catch(() => {});
     };
-    pc.ontrack = ({ track }) => {
-      if (track.kind !== 'audio') return;
+    pc.ontrack = ({ track, transceiver }) => {
+      const index = pc.getTransceivers().indexOf(transceiver);
+      if (index === 1 || index === 2) {
+        if (!info.screenCapable || (index === 1 ? track.kind !== 'video' : track.kind !== 'audio')) return;
+        if (index === 1) peer.incomingVideo = track;
+        else peer.incomingDisplayAudio = track;
+        this.publish();
+        return;
+      }
+      if (index !== 0 || track.kind !== 'audio') return;
       const audio = peer.audio ?? new Audio();
       peer.audio = audio;
       audio.srcObject = new MediaStream([track]);
@@ -115,7 +154,12 @@ export class VoiceMesh {
           this.publish();
         }
       };
-      void this.play(peer);
+      const deviceId = this.outputDeviceId;
+      if (deviceId && typeof audio.setSinkId === 'function') {
+        void audio.setSinkId(deviceId).catch(() => {}).then(() => {
+          if (peer.audio === audio) return this.play(peer);
+        });
+      } else void this.play(peer);
     };
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'connected') {
@@ -127,7 +171,10 @@ export class VoiceMesh {
         peer.restarted = false;
       }
       if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
-        if (peer.wasConnected) this.stopMic();
+        if (peer.wasConnected) {
+          this.stopMic();
+          this.stopScreen();
+        }
         if (peer.initiator && !peer.restarted && peer.retry === undefined) {
           peer.retry = window.setTimeout(() => {
             peer.retry = undefined;
@@ -143,7 +190,12 @@ export class VoiceMesh {
     if (peer.initiator) {
       this.serial(peer, async () => {
         const transceiver = pc.addTransceiver('audio', { direction: 'sendrecv', sendEncodings: [{ maxBitrate: this.settings.bitrate }] });
+        if (info.screenCapable && this.voiceMembers.find(person => person.peerId === this.ownId)?.screenCapable) {
+          peer.display = pc.addTransceiver('video', { direction: 'sendrecv' });
+          peer.displayAudio = pc.addTransceiver('audio', { direction: 'sendrecv' });
+        }
         await this.setupSender(peer, transceiver);
+        await this.attachDisplay(peer);
         await this.offer(peer);
       });
     }
@@ -185,10 +237,17 @@ export class VoiceMesh {
         if (this.currentCandidate(pc, candidate)) await pc.addIceCandidate(candidate).catch(() => {});
       }
       if (signal.type === 'offer') {
-        const audio = pc.getTransceivers()[0];
+        const [audio, display, displayAudio] = pc.getTransceivers();
         if (!audio || audio.receiver.track.kind !== 'audio') return;
         audio.direction = 'sendrecv';
+        if (display && displayAudio && peer.info.screenCapable) {
+          peer.display = display;
+          peer.displayAudio = displayAudio;
+          display.direction = 'sendrecv';
+          displayAudio.direction = 'sendrecv';
+        }
         await this.setupSender(peer, audio);
+        await this.attachDisplay(peer);
         await pc.setLocalDescription(await pc.createAnswer());
         if (pc.localDescription) await this.send(peer.info.peerId, { type: 'answer', sdp: pc.localDescription.sdp });
       }
@@ -201,6 +260,7 @@ export class VoiceMesh {
   }
 
   private async setupSender(peer: Peer, audio: RTCRtpTransceiver) {
+    peer.mic = audio;
     peer.sender = audio.sender;
     const codecs = RTCRtpReceiver.getCapabilities?.('audio')?.codecs;
     const opus = codecs?.filter(codec => codec.mimeType.toLowerCase() === 'audio/opus');
@@ -210,12 +270,39 @@ export class VoiceMesh {
     if (this.track) await this.attachMic(audio.sender, this.track);
   }
 
+  private async attachDisplay(peer: Peer) {
+    if (!peer.display || !peer.displayAudio) return;
+    const video = peer.display.sender;
+    const audio = peer.displayAudio.sender;
+    const capturedVideo = this.screenCapture.view.video ?? null;
+    const capturedAudio = this.screenCapture.audio ?? null;
+    if (video.track !== capturedVideo) await video.replaceTrack(capturedVideo);
+    if (audio.track !== capturedAudio) await audio.replaceTrack(capturedAudio);
+    const parameters = video.getParameters();
+    if (capturedVideo && parameters.encodings.length) {
+      parameters.encodings[0].maxBitrate = this.screenCapture.view.bitrate;
+      parameters.degradationPreference = 'maintain-resolution';
+      await video.setParameters(parameters).catch(() => {});
+    }
+  }
+
   private async attachMic(sender: RTCRtpSender, track: MediaStreamTrack) {
     await sender.replaceTrack(track);
+    await this.setSenderBitrate(sender);
+  }
+
+  private async setSenderBitrate(sender: RTCRtpSender) {
     const parameters = sender.getParameters();
     if (parameters.encodings.length) {
       parameters.encodings[0].maxBitrate = this.settings.bitrate;
       await sender.setParameters(parameters).catch(() => {});
+    }
+  }
+
+  setBitrate(bitrate: number) {
+    this.settings = { ...this.settings, bitrate };
+    for (const peer of this.peers.values()) {
+      if (peer.sender && peer.pc.connectionState !== 'closed') void this.setSenderBitrate(peer.sender).catch(() => {});
     }
   }
 
@@ -279,6 +366,19 @@ export class VoiceMesh {
     }
   }
 
+  async setOutputDevice(deviceId: string) {
+    const players = [...this.peers.values()].flatMap(peer => peer.audio ? [peer.audio] : []);
+    const previous = this.outputDeviceId;
+    this.outputDeviceId = deviceId;
+    const results = await Promise.allSettled(players.map(player => player.setSinkId(deviceId)));
+    if (results.some(result => result.status === 'rejected')) {
+      this.outputDeviceId = previous;
+      const current = [...this.peers.values()].flatMap(peer => peer.audio ? [peer.audio] : []);
+      await Promise.allSettled(current.map(player => player.setSinkId(previous)));
+      throw new Error('Could not switch the voice output.');
+    }
+  }
+
   private async play(peer: Peer) {
     const audio = peer.audio;
     if (!audio) return;
@@ -301,19 +401,27 @@ export class VoiceMesh {
     const readMetrics = ++this.samples % 14 === 0;
     let changed = false;
     let localSpeaking = false;
+    let screenRate = 0;
+    let screenSamples = 0;
     try {
       await Promise.all([...this.peers.values()].map(async peer => {
         if (peer.pc.connectionState !== 'connected') return;
         const stats = await peer.pc.getStats().catch(() => null);
         if (!stats) return;
         let speaking = false;
+        let screenBytes = 0;
         stats.forEach(row => {
           if (row.type === 'inbound-rtp' && row.kind === 'audio') {
-            speaking ||= peer.info.microphone && (row.audioLevel ?? 0) > 0.035;
+            speaking ||= peer.info.microphone && (row.mid === peer.mic?.mid || row.trackIdentifier === peer.mic?.receiver.track.id) &&
+              (row.audioLevel ?? 0) > 0.035;
             metrics.receivedPackets += row.packetsReceived ?? 0;
           }
           if (row.type === 'outbound-rtp' && row.kind === 'audio') metrics.sentPackets += row.packetsSent ?? 0;
-          if (row.type === 'media-source' && row.kind === 'audio') localSpeaking ||= (row.audioLevel ?? 0) > 0.035;
+          if (row.type === 'media-source' && row.kind === 'audio' && row.trackIdentifier === this.track?.id) localSpeaking ||= (row.audioLevel ?? 0) > 0.035;
+          if (readMetrics && (row.mid === peer.display?.mid || row.mid === peer.displayAudio?.mid) && typeof row.mid === 'string') {
+            if (this.sharing?.peerId === this.ownId && row.type === 'outbound-rtp') screenBytes += row.bytesSent ?? 0;
+            if (this.sharing?.peerId === peer.info.peerId && row.type === 'inbound-rtp') screenBytes += row.bytesReceived ?? 0;
+          }
           if (row.type === 'transport') {
             const pair = stats.get(row.selectedCandidatePairId);
             metrics.sentBytes += pair?.bytesSent ?? 0;
@@ -323,10 +431,19 @@ export class VoiceMesh {
         });
         changed ||= peer.remoteSpeaking !== speaking;
         peer.remoteSpeaking = speaking;
+        if (readMetrics && this.sharing && (this.sharing.peerId === this.ownId || this.sharing.peerId === peer.info.peerId)) {
+          const timestamp = performance.now();
+          const previous = peer.screenSample;
+          if (previous?.shareId === this.sharing.shareId && screenBytes >= previous.bytes && timestamp > previous.timestamp) {
+            screenRate += (screenBytes - previous.bytes) * 8 / (timestamp - previous.timestamp);
+            screenSamples++;
+          }
+          peer.screenSample = { timestamp, bytes: screenBytes, shareId: this.sharing.shareId };
+        }
       }));
       changed ||= this.speaking !== localSpeaking;
       this.speaking = localSpeaking;
-      if (readMetrics) this.metrics = { ...metrics, rttMs: metrics.rttMs || null };
+      if (readMetrics) this.metrics = { ...metrics, rttMs: metrics.rttMs || null, screenKbps: screenSamples ? Math.round(screenRate) : null };
       if (changed || readMetrics) this.publish();
     } finally { this.statsBusy = false; }
   }
@@ -353,6 +470,7 @@ export class VoiceMesh {
     peer.retry = undefined;
     peer.pc.onicecandidate = peer.pc.onconnectionstatechange = peer.pc.ontrack = null;
     this.detach(peer);
+    peer.incomingVideo = peer.incomingDisplayAudio = undefined;
     peer.pc.close();
   }
 
@@ -360,6 +478,7 @@ export class VoiceMesh {
     this.disposed = true;
     clearInterval(this.timer);
     this.stopMic();
+    this.stopScreen();
     for (const id of this.peers.keys()) this.remove(id);
   }
 }

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Page, type TestInfo } from '@playwright/test';
 import { build } from 'vite';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -25,6 +25,16 @@ type Relay = Parameters<ServerEvents['webrtc:signal']>[0];
 test('real browser audio across a four-person mesh and a fifth guest in another space', async ({ browser }, info) => {
   test.skip(process.env.TEST_WEBRTC_MESH !== '1', 'Enable the browser mesh test with TEST_WEBRTC_MESH=1.');
   test.setTimeout(75_000);
+  await exerciseMesh(browser, info, false);
+});
+
+test('screen video and separate audio reach an independent late-joining browser client', async ({ browser }, info) => {
+  test.skip(process.env.TEST_SCREEN_SHARE !== '1', 'Enable the screen RTP test with TEST_SCREEN_SHARE=1.');
+  test.setTimeout(65_000);
+  await exerciseMesh(browser, info, true);
+});
+
+async function exerciseMesh(browser: Browser, info: TestInfo, screen: boolean) {
   const folder = await mkdtemp(join(tmpdir(), 'junction-mesh-'));
   const pages = new Map<string, Page>();
   const contexts: Awaited<ReturnType<typeof browser.newContext>>[] = [];
@@ -55,25 +65,32 @@ test('real browser audio across a four-person mesh and a fifth guest in another 
     const script = bundle[0].output.find(chunk => chunk.type === 'chunk');
     if (!script || script.type !== 'chunk') throw Error('Browser bundle had no script.');
     const code = script.code;
-    await writeFile(join(folder, 'index.html'), '<title>Junction voice test</title><button>Microphone</button>');
+    await writeFile(join(folder, 'index.html'), '<title>Junction voice test</title><button>Microphone</button><button id="share">Share test canvas</button>');
     async function guest(index: number) {
       const id = 'socket-' + index;
       const { viewport, isMobile, hasTouch } = info.project.use;
       const context = await browser.newContext({ viewport, isMobile, hasTouch });
       contexts.push(context);
       const page = await context.newPage();
-      await page.exposeFunction('meshDispatch', (event: string, data: SignalInput & { on?: boolean }) => {
-        if (event === 'webrtc:signal') {
-          const delivery = voice.signal(id, data);
-          if (delivery) deliver(delivery.socketId, { signal: delivery.event });
+      await page.exposeFunction('meshDispatch', (event: string, data: SignalInput & { on?: boolean; shareId: string; audio: boolean }) => {
+        try {
+          if (event === 'webrtc:signal') {
+            const delivery = voice.signal(id, data);
+            if (delivery) deliver(delivery.socketId, { signal: delivery.event });
+          }
+          if (event === 'webrtc:mic') voice.update(id, data.peerId, { microphone: data.on });
+          if (event === 'screen:request') return { ok: true, data: voice.requestScreen(id, data.peerId) };
+          if (event === 'screen:started') voice.startScreen(id, data.peerId, data.shareId, data.audio);
+          if (event === 'screen:stopped') voice.stopScreen(id, data.peerId, data.shareId);
+          return { ok: true, data: null };
+        } catch (failure) {
+          return { ok: false, error: { code: 'FAILED', message: failure instanceof Error ? failure.message : 'Request failed' } };
         }
-        if (event === 'webrtc:mic') voice.update(id, data.peerId, { microphone: data.on });
-        return { ok: true, data: null };
       });
       await page.goto(pathToFileURL(join(folder, 'index.html')).href);
       await page.addScriptTag({ content: code });
-      const reservation = voice.join(id, 'hyderabad', { guestId: randomUUID(), nickname: 'Peer ' + index, avatar: 'moon' }, () => false);
-      await page.evaluate(({ ownPeerId, space }) => {
+      const reservation = voice.join(id, 'hyderabad', { guestId: randomUUID(), nickname: 'Peer ' + index, avatar: 'moon' }, () => false, undefined, screen);
+      await page.evaluate(({ ownPeerId, space, screen }) => {
         const events: string[] = [];
         const Native = window.RTCPeerConnection;
         window.RTCPeerConnection = class extends Native {
@@ -100,7 +117,33 @@ test('real browser audio across a four-person mesh and a fifth guest in another 
         document.querySelector('button')!.onclick = () => {
           void window.voice.toggleMic().catch(error => { document.body.dataset.error = error.message; });
         };
-      }, reservation);
+        if (screen) {
+          // Replace only the picker boundary with a reproducible video and audio source. RTP is real.
+          navigator.mediaDevices.getDisplayMedia = async options => {
+            const canvas = document.createElement('canvas');
+            canvas.width = 640;
+            canvas.height = 360;
+            const context = canvas.getContext('2d')!;
+            const paint = () => { context.fillStyle = '#dc5629'; context.fillRect(0, 0, 640, 360); };
+            paint();
+            setInterval(paint, 65);
+            const media = canvas.captureStream(10);
+            if (options?.audio) {
+              const audio = new AudioContext();
+              const tone = audio.createOscillator();
+              const output = audio.createMediaStreamDestination();
+              tone.connect(output);
+              tone.start();
+              await audio.resume();
+              media.addTrack(output.stream.getAudioTracks()[0]);
+            }
+            return media;
+          };
+          document.querySelector<HTMLButtonElement>('#share')!.onclick = () => {
+            void window.voice.startScreen('low', true).catch(error => { document.body.dataset.error = error.message; });
+          };
+        }
+      }, { ...reservation, screen });
       pages.set(id, page);
       voice.ready(id, reservation.ownPeerId);
       expect(await page.evaluate(() => window.voiceCaptureCount)).toBe(0);
@@ -108,6 +151,30 @@ test('real browser audio across a four-person mesh and a fifth guest in another 
     }
     const states: { participants: number; elapsedMs: number }[] = [];
     const roster = [await guest(0)];
+    if (screen) {
+      const presenter = roster[0];
+      await presenter.getByRole('button', { name: 'Share test canvas' }).click();
+      await presenter.waitForFunction(() => !!window.voiceState?.capture.video && window.voiceState.capture.audio);
+      expect(await presenter.evaluate(() => window.voiceCaptureCount)).toBe(0);
+      console.log('Screen presenter confirmed independent video and display audio before the viewer joined.');
+      const viewer = await guest(1);
+      await viewer.waitForFunction(() => window.voiceState?.connection === 'Connected' &&
+        !!window.voiceState.screen?.video && !!window.voiceState.screen.audio && !window.voiceState.screen.audio.muted,
+      null, { timeout: 18_000 });
+      await viewer.evaluate(() => {
+        const video = document.createElement('video');
+        video.muted = true;
+        video.autoplay = true;
+        video.srcObject = new MediaStream([window.voiceState.screen!.video!]);
+        document.body.append(video);
+      });
+      await viewer.waitForFunction(() => (document.querySelector('video')?.videoWidth ?? 0) >= 320);
+      await presenter.getByRole('button', { name: 'Microphone' }).click();
+      await viewer.waitForFunction(() => window.voiceState.people.some(person => person.microphone) && window.voiceState.screen?.audioActive);
+      await presenter.evaluate(() => window.voice.stopScreen());
+      await viewer.waitForFunction(() => window.voiceState.screen === undefined && window.voiceState.people.some(person => person.microphone));
+      return;
+    }
     for (let i = 1; i < 4; i++) {
       const time = performance.now();
       roster.push(await guest(i));
@@ -164,4 +231,4 @@ test('real browser audio across a four-person mesh and a fifth guest in another 
     await Promise.allSettled(contexts.map(context => context.close()));
     await rm(folder, { recursive: true, force: true });
   }
-});
+}

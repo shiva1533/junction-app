@@ -12,7 +12,13 @@ Each normalized guest pair has one MongoDB relationship document. Blocks cancel 
 | Music Together | Pending. |
 | Virtual gifts and final integration | Pending. |
 
-Phase 3 is in progress. See [WebRTC migration](livekit-migration.md) for current checks.
+Phase 3 is in progress. Optional accounts and in-place guest conversion now have code and unit coverage. Live account, chat and voice checks remain blocked in this workspace. See [product update status](final-improvement-status.md) for current checks.
+
+The [account settings update](account-settings.md) adds persistent profile customization, appearance and notification preferences, username changes, and session management. Game and gift alerts depend on their respective milestones.
+
+Private messages, groups, direct-call admission and custom room creation are implemented. Live multi-client verification is tracked in [private rooms and messages](private-rooms-and-messages.md).
+
+Voice spaces and accepted calls support screen sharing with separate display audio. The browser picker and transport verification are tracked in [screen sharing](screen-sharing.md).
 
 ## Historical verification before WebRTC
 

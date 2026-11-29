@@ -69,7 +69,7 @@ it('targets signals only once and rejects cross-room, unready and spoofed peers'
   expect(() => voice.signal('one', signal(first.ownPeerId, third.ownPeerId))).toThrow();
   expect(() => voice.signal('one', signal(first.ownPeerId, pending.ownPeerId))).toThrow();
   expect(voiceSignal.safeParse({ ...input, senderId: first.ownPeerId }).success).toBe(false);
-  expect(voiceSignal.safeParse({ ...input, signal: { type: 'offer', sdp: 'a'.repeat(5001) } }).success).toBe(false);
+  expect(voiceSignal.safeParse({ ...input, signal: { type: 'offer', sdp: 'a'.repeat(12001) } }).success).toBe(false);
 });
 
 it('synchronizes hands and removes signaling access after a block or moderator revocation', () => {

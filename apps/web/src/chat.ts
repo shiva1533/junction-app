@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { io, type Socket } from 'socket.io-client';
-import type { Ack, ClientEvents, Guest, History, Message, ServerEvents } from '@junction/shared';
-import { authorized, errorText, identity, refresh, socketUrl } from './api';
+import { defaultNotifications, type Ack, type ClientEvents, type Guest, type History, type Message, type OwnProfile, type ServerEvents } from '@junction/shared';
+import { applyOwnProfile, authorized, errorText, identity, refresh, socketUrl } from './api';
+import { clearFriendNotice, notificationsAllowed, notify, useFriendNotice } from './account-preferences';
 
 export type ChatSocket = Socket<ServerEvents, ClientEvents>;
 export type Draft = { roomId: string; clientMessageId: string; content: string; replyTo?: string };
@@ -29,10 +30,35 @@ export function useChat(roomId: string, eligible: boolean) {
   const [revision, retry] = useState(0);
   const current = useRef<ChatSocket | null>(null);
   const oldest = useRef<string | null>(null);
+  const chatGeneration = useRef<number | null>(null);
+  const [roomReset, setRoomReset] = useState(0);
+  const socialUnread = useFriendNotice();
+  const [profiles, setProfiles] = useState(() => new Map<string, Guest>());
+  const [removed, setRemoved] = useState(false);
+  const preferences = identity(state => state.session?.guest.notifications ?? defaultNotifications);
+  const activityEnabled = preferences.junctionActivity;
+  const [activity, setActivity] = useState<Guest | null>(null);
+  const [savingActivity, setSavingActivity] = useState(false);
   const endpoint = '/junctions/' + roomId + '/messages';
+  useEffect(() => { if (!activityEnabled || preferences.doNotDisturb) setActivity(null); }, [activityEnabled, preferences.doNotDisturb]);
 
+  const setGeneration = useCallback((next: number) => {
+    const previous = chatGeneration.current;
+    if (previous !== null && next < previous) return false;
+    if (previous !== null && next > previous) {
+      oldest.current = null;
+      setMessages([]);
+      setPending([]);
+      setCursor(null);
+      setRoomReset(value => value + 1);
+    }
+    chatGeneration.current = next;
+    return true;
+  }, []);
   const merge = useCallback((incoming: Message[]) => {
     if (!incoming.length) return;
+    const next = incoming[0].generation ?? 0;
+    if (!setGeneration(next)) return;
     setMessages(previous => {
       const records = new Map(previous.map(message => [message.id, message]));
       for (const message of incoming) {
@@ -46,7 +72,7 @@ export function useChat(roomId: string, eligible: boolean) {
     const own = identity.getState().session?.guest.guestId;
     const received = new Set(incoming.filter(message => message.sender.guestId === own).map(message => message.clientMessageId));
     setPending(previous => previous.filter(message => !received.has(message.clientMessageId)));
-  }, []);
+  }, [setGeneration]);
 
   useEffect(() => {
     if (!eligible || !token || !expiresAt) return;
@@ -64,16 +90,42 @@ export function useChat(roomId: string, eligible: boolean) {
     current.current = socket;
     const refreshSocial = () => { void cache.invalidateQueries({ queryKey: ['social', guestId] }); };
     socket.on('social:updated', refreshSocial);
+    socket.on('profile:updated', person => {
+      setProfiles(previous => {
+        if ((previous.get(person.guestId)?.settingsVersion ?? 0) > (person.settingsVersion ?? 0)) return previous;
+        const next = new Map(previous);
+        next.delete(person.guestId);
+        if (next.size >= 256) next.delete(next.keys().next().value!);
+        return next.set(person.guestId, person);
+      });
+      refreshSocial();
+    });
+    socket.on('conversation:changed', () => { void cache.invalidateQueries({ queryKey: ['conversations', guestId] }); });
+    socket.on('room:removed', event => {
+      if (event.roomId !== roomId) return;
+      generation++;
+      setConnected(false); setParticipants([]); setVoiceSocket(null); setMessages([]); setPending([]); setCursor(null); setRemoved(true);
+      socket.disconnect();
+      setError('You no longer have access to this room.');
+    });
+    socket.on('room:user-joined', event => {
+      if (event.roomId === roomId && event.guest.guestId !== guestId && notificationsAllowed('junctionActivity')) {
+        setActivity(event.guest);
+        notify('junctionActivity', roomId + '-' + event.guest.guestId, false);
+      }
+    });
     function offline() {
       generation++;
       setConnected(false);
       setParticipants([]);
       setVoiceSocket(null);
       setTyping([]);
+      setActivity(null);
       for (const timer of typingTimers.values()) clearTimeout(timer);
       typingTimers.clear();
     }
     socket.on('connect', async () => {
+      setRemoved(false);
       refreshSocial();
       const run = ++generation;
       const earliestKnown = oldest.current;
@@ -81,6 +133,7 @@ export function useChat(roomId: string, eligible: boolean) {
         const peers = outcome<Guest[]>(await socket.timeout(8000).emitWithAck('room:join', { roomId }));
         if (disposed || run !== generation) return;
         setParticipants(peers);
+        setProfiles(new Map(peers.map(peer => [peer.guestId, peer])));
         setConnected(true);
         setVoiceSocket(socket);
         setError('');
@@ -88,6 +141,7 @@ export function useChat(roomId: string, eligible: boolean) {
         do {
           const page: History = await authorized<History>(endpoint + (before ? '?before=' + before : ''));
           if (disposed || run !== generation) return;
+          if (!setGeneration(page.generation ?? 0)) return;
           merge(page.messages);
           before = page.nextCursor;
           if (!earliestKnown || !before || before <= earliestKnown) break;
@@ -113,6 +167,8 @@ export function useChat(roomId: string, eligible: boolean) {
     socket.on('room:participants', event => { if (event.roomId === roomId) setParticipants(event.participants); });
     socket.on('message:new', message => { if (message.roomId === roomId) merge([message]); });
     socket.on('message:reaction', message => { if (message.roomId === roomId) merge([message]); });
+    socket.on('message:updated', message => { if (message.roomId === roomId) merge([message]); });
+    socket.on('room:reset', event => { if (event.roomId === roomId) setGeneration(event.generation); });
     socket.on('chat:typing', event => {
       if (event.roomId !== roomId) return;
       const id = event.guest.guestId;
@@ -131,7 +187,7 @@ export function useChat(roomId: string, eligible: boolean) {
       if (current.current === socket) current.current = null;
       offline();
     };
-  }, [eligible, token, endpoint, roomId, revision, merge, guestId, cache]);
+  }, [eligible, token, endpoint, roomId, revision, merge, setGeneration, guestId, cache]);
 
   async function transmit(message: Draft) {
     setPending(previous => [...previous.filter(value => value.clientMessageId !== message.clientMessageId), { ...message, failed: false }]);
@@ -146,7 +202,25 @@ export function useChat(roomId: string, eligible: boolean) {
     }
   }
   return {
-    messages, pending, participants, voiceSocket, connected, typing, error, cursor, loading, transmit,
+    messages, profiles, pending, participants, voiceSocket, connected, typing, error, cursor, loading, transmit, roomReset, socialUnread, removed,
+    readSocial: clearFriendNotice,
+    activity: activityEnabled && !preferences.doNotDisturb ? activity : null, activityEnabled, savingActivity, dismissActivity: () => setActivity(null),
+    toggleActivity: async () => {
+      if (savingActivity) return;
+      setSavingActivity(true);
+      try {
+        applyOwnProfile(await authorized<OwnProfile>('/account/notifications', 'PATCH', { junctionActivity: !activityEnabled }));
+        if (activityEnabled) setActivity(null);
+      } catch (failure) { setError(errorText(failure)); }
+      finally { setSavingActivity(false); }
+    },
+    change: async (id: string, content?: string) => {
+      const endpoint = '/messages/' + id;
+      const updated = content === undefined
+        ? await authorized<Message>(endpoint + '?roomId=' + roomId, 'DELETE')
+        : await authorized<Message>(endpoint, 'PATCH', { roomId, content });
+      merge([updated]);
+    },
     retry: () => retry(value => value + 1),
     typingEvent: (value: boolean) => {
       const socket = current.current;
@@ -164,6 +238,7 @@ export function useChat(roomId: string, eligible: boolean) {
       setLoading(true);
       try {
         const page = await authorized<History>(endpoint + '?before=' + cursor);
+        if (!setGeneration(page.generation ?? 0)) return;
         merge(page.messages);
         setCursor(page.nextCursor);
       } catch (failure) { setError(errorText(failure)); }

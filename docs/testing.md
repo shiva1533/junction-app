@@ -1,5 +1,7 @@
 # Verification
 
+See [homepage audit](homepage-audit.md) for the homepage acceptance matrix. The product fixtures cover the unified navigation, account menu, responsive layout, search and category filters, Join Random, stored favorites and recent visits, and My Rooms. Run `npx vitest run tests/integration.spec.ts -t "admits public rooms"` with `TEST_MONGODB_URI` to verify public listing and random-room restrictions against MongoDB.
+
 ```powershell
 npm run typecheck
 npm run build
@@ -10,6 +12,10 @@ npm run test:presence
 Set TEST_MONGODB_URI to a MongoDB server where the test account can create and drop a randomly named junction_test_ database. Run npm test for the HTTP and Socket.IO suite. Build, type checking, unit tests and the isolated presence checks work without a database. There is no standalone lint script.
 
 ## Browser tests
+
+For the native Chromium picker check and the independent-client screen RTP case, use the commands in [screen sharing](screen-sharing.md).
+
+Run `npm run build`, set `TEST_PRODUCT_UI=1`, then run `npm run e2e -- product` to test discovery, account settings, room layouts and inbox screens with fixture API and socket responses. Discovery coverage includes the column breakpoints and collapsible sidebar. Room coverage includes voice consent, the settings popover, private matching entry, tablet and mobile chat, draft and scroll retention, reactions, replies and profile changes. The appearance cases cover photo cropping, light mode, custom accents, chat patterns, notifications and recovery. MongoDB persistence, live WebRTC, native desktop notification delivery and physical mobile behavior require separate checks.
 
 Install Playwright Chromium with npx playwright install chromium. You can set TEST_CHROMIUM_EXECUTABLE to an installed compatible Chromium executable.
 

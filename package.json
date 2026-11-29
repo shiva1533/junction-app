@@ -6,6 +6,7 @@
   "workspaces": ["apps/*", "packages/*"],
   "scripts": {
     "dev": "npm run build -w @junction/shared && concurrently -k \"npm run dev -w @junction/api\" \"npm run dev -w @junction/web\"",
+    "dev:lan": "npm run build -w @junction/shared && concurrently -k \"npm run dev -w @junction/api\" \"npm run dev -w @junction/web -- --host 0.0.0.0\"",
     "build": "npm run build -w @junction/shared && npm run build -w @junction/api && npm run build -w @junction/web",
     "typecheck": "npm run build -w @junction/shared && tsc --noEmit -p apps/api && tsc --noEmit -p apps/web",
     "test": "npm run build -w @junction/shared && vitest run",

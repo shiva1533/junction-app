@@ -183,7 +183,7 @@ Never display simulated voice connections or participant counts.
 
 ### 7. Guest Authentication
 
-No mandatory traditional registration.
+Registration is optional. Support guest entry, username/password accounts, and upgrading an existing guest in place.
 
 Use:
 
@@ -195,6 +195,7 @@ Use:
 - Secure HttpOnly refresh cookies
 - Backend session validation
 - Session revocation and expiration checks
+- Argon2id password hashing and one-time account recovery codes stored only as hashes
 
 Do not store sensitive authentication credentials in localStorage.
 
@@ -206,17 +207,17 @@ Only one active voice publisher is permitted per guest identity.
 
 ### 8. UI/UX Standards
 
-Use a premium dark interface.
+Use a warm-dark interface.
 
 Colors:
 
-- Main background: `#09090F`
-- Secondary background: `#11111B`
-- Card surface: `#171724`
-- Primary violet: `#8B5CF6`
-- Accent purple: `#A855F7`
-- Main text: `#F8FAFC`
-- Secondary text: `#A1A1AA`
+- Main background `#121312`
+- Secondary background `#191B18`
+- Card surface `#20221E`
+- Primary orange `#F2A65A`
+- Sage accent `#AAB39A`
+- Main text `#F2EFE9`
+- Secondary text `#ADAFA5`
 
 Design principles:
 
@@ -253,6 +254,10 @@ All events require:
 Persist messages in MongoDB before confirming successful delivery.
 
 Use client-generated idempotency keys to prevent duplicate persisted messages.
+
+Enforce one active reaction per guest per message. Reconcile ordinary chat retention by persisted room generation after five continuous empty minutes by default. Preserve moderation evidence separately.
+
+Keep private messages and private-room history outside public cleanup. Authenticate membership before returning private history or signaling. Enforce custom-room capacity independently of the four-person voice mesh.
 
 After reconnection:
 
@@ -291,6 +296,8 @@ The frontend must:
 Do not use Socket.IO as an audio transport.
 
 Use browser peer connection and playback state to report actual connectivity.
+
+Screen sharing uses an explicit native display picker and one short-lived reservation per voice space. Negotiate display video and optional display audio separately from the microphone. Release capture on leave, disconnect, or removal. Keep screen media and temporary sharing state out of persistent storage.
 
 ### 11. Security Requirements
 

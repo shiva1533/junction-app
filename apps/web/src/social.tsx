@@ -1,8 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from 'react-router';
+import { Ellipsis, MessageCircle, UserRound } from 'lucide-react';
 import type { FriendsPage, Guest, SocialPerson } from '@junction/shared';
 import { authorized, errorText, identity } from './api';
-import { Avatar, Button, Dialog, Empty, Input, Notice, Spinner } from './ui';
+import { Avatar, Button, Dialog, Disclosure, Empty, Input, Notice, Spinner } from './ui';
+import { ProfileCard } from './profile-card';
 
 const lists = { Friends: '/friends', Requests: '/friends/requests', Blocked: '/users/blocks' } as const;
 type List = keyof typeof lists;
@@ -47,12 +50,17 @@ function Actions({ person }: { person: SocialPerson }) {
   </>;
 }
 
+function Presence({ online }: { online?: boolean }) {
+  return online === undefined ? null : <small className="social-status">
+    <i className={online ? 'live-dot' : 'idle-dot'} aria-hidden="true"/>{online ? 'Online' : 'Offline'}
+  </small>;
+}
+
 function Person({ person }: { person: SocialPerson }) {
   return <article className="social-person">
-    <div className="social-name"><Avatar avatar={person.avatar}/><strong>{person.nickname}</strong>
-      {person.online !== undefined && <span>{person.online ? 'Online' : 'Offline'}</span>}
-    </div>
-    {person.bio && <p>{person.bio}</p>}
+    <ProfileCard person={person}/>
+    {person.accountType && <small>{person.accountType}</small>}
+    <Presence online={person.online}/>
     {person.language && <p>Language · {person.language}</p>}
     {!!person.favoriteRooms.length && <p>Favorite Junctions · {person.favoriteRooms.join(', ')}</p>}
     {person.friendship?.status === 'pending' && <p>{person.friendship.incoming ? 'Received request' : 'Request sent'}</p>}
@@ -67,7 +75,7 @@ export function GuestSocialDialog({ guest, close, roomId }: { guest: Guest; clos
     queryFn: () => authorized<SocialPerson>('/users/' + guest.guestId + '/profile'),
     retry: false,
   });
-  return <Dialog title={guest.nickname} close={close}>
+  return <Dialog title={query.data?.nickname ?? guest.nickname} close={close}>
     {query.isPending && <Spinner label="Loading guest profile"/>}
     {query.isError && <Notice text={errorText(query.error)} retry={() => void query.refetch()}/>}
     {query.isSuccess && <Person person={query.data}/>}
@@ -75,11 +83,11 @@ export function GuestSocialDialog({ guest, close, roomId }: { guest: Guest; clos
   </Dialog>;
 }
 
-function ReportGuest({ guest, roomId }: { guest: Guest; roomId: string }) {
-  const [open, setOpen] = useState(false);
+export function ReportGuest({ guest, roomId, messageId }: { guest: Guest; roomId: string; messageId?: string }) {
+  const [open, setOpen] = useState(!!messageId);
   const [reason, setReason] = useState('');
   const report = useMutation({ mutationFn: () => authorized('/junctions/' + roomId + '/reports', 'POST', {
-    targetId: guest.guestId, reason,
+    targetId: guest.guestId, reason, messageId,
   }) });
   if (report.isSuccess) return <p role="status">Report submitted.</p>;
   if (!open) return <Button onClick={() => setOpen(true)}>Report guest</Button>;
@@ -87,14 +95,22 @@ function ReportGuest({ guest, roomId }: { guest: Guest; roomId: string }) {
     <label>Reason for report <Input value={reason} maxLength={500} onChange={event => setReason(event.target.value)}/></label>
     {report.error && <Notice text={errorText(report.error)}/>}
     <Button className="danger" disabled={reason.trim().length < 5 || report.isPending}>Submit report</Button>
-    <Button type="button" onClick={() => setOpen(false)}>Cancel report</Button>
+    {!messageId && <Button type="button" onClick={() => setOpen(false)}>Cancel report</Button>}
   </form>;
 }
 
 export function FriendsDialog({ close }: { close: () => void }) {
+  const navigate = useNavigate();
+  const cache = useQueryClient();
   const guestId = identity(state => state.session?.guest.guestId);
   const [list, setList] = useState<List>('Friends');
   const [search, setSearch] = useState('');
+  const [selected, setSelected] = useState<Guest | null>(null);
+  const message = useMutation({ mutationFn: (target: string) => authorized<{ roomId: string }>('/conversations', 'POST',
+    { kind: 'direct', guestId: target }), onSuccess: async value => {
+    await cache.invalidateQueries({ queryKey: ['conversations', guestId] });
+    close(); void navigate('/messages/' + value.roomId);
+  } });
   const query = useInfiniteQuery({
     queryKey: ['social', guestId, list],
     queryFn: ({ pageParam }) => authorized<FriendsPage>(lists[list] + (pageParam ? '?before=' + pageParam : '')),
@@ -103,7 +119,8 @@ export function FriendsDialog({ close }: { close: () => void }) {
   });
   const people = query.data?.pages.flatMap(page => page.people) ?? [];
   const filtered = people.filter(person => person.nickname.toLowerCase().includes(search.trim().toLowerCase()));
-  return <Dialog title="Friends" close={close}>
+  if (selected) return <GuestSocialDialog guest={selected} close={() => setSelected(null)}/>;
+  return <Dialog title="Friends" close={close} className="friends-dialog">
     <div className="tabs" aria-label="Social lists">{(Object.keys(lists) as List[]).map(tab =>
       <Button key={tab} className={list === tab ? 'selected' : ''} aria-pressed={list === tab}
         onClick={() => { setList(tab); setSearch(''); }}>{tab}</Button>)}</div>
@@ -113,17 +130,37 @@ export function FriendsDialog({ close }: { close: () => void }) {
     {query.isSuccess && !filtered.length && <Empty>{search.trim() ? 'No matching people in the loaded results.' :
       list === 'Friends' ? 'Open a guest’s profile in a Junction to add them.' :
       list === 'Requests' ? 'No pending requests.' : 'No blocked guests.'}</Empty>}
-    <div className="social-list">{filtered.map(person => <Person key={person.guestId} person={person}/>)}</div>
+    {message.error && <Notice text={errorText(message.error)}/>}
+    <div className="social-list">{filtered.map(person => <article className="social-row" key={person.guestId}>
+      <div className="social-name"><Avatar avatar={person.avatar} photo={person.photo}/><div>
+        <strong>{person.nickname}</strong><Presence online={person.online}/>
+        {list === 'Requests' && person.friendship?.status === 'pending' && <small>{person.friendship.incoming ? 'Received request' : 'Request sent'}</small>}
+      </div></div>
+      <Disclosure label={'Actions for ' + person.nickname} icon={<Ellipsis size={18}/>} closeOnAction>
+        <Button onClick={() => setSelected(person)}><UserRound size={16}/> View profile</Button>
+        {person.friendship?.status === 'accepted' && <Button disabled={message.isPending} onClick={() => message.mutate(person.guestId)}>
+          <MessageCircle size={16}/> Message</Button>}
+      </Disclosure>
+      {list !== 'Friends' && <div className="inline-social-actions"><Actions person={person}/></div>}
+    </article>)}</div>
     {query.hasNextPage && <Button disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
       {query.isFetchingNextPage ? 'Loading…' : 'Load more'}
     </Button>}
   </Dialog>;
 }
 
-type VoiceReport = { _id: string; targetId: string; reason: string };
+type VoiceReport = { _id: string; targetId: string; reason: string; messageId?: string; evidence?: string };
 export function ModerationDialog({ roomId, close }: { roomId: string; close: () => void }) {
+  const cache = useQueryClient();
   const [done, setDone] = useState('');
+  const [topic, setTopic] = useState('');
+  const [slowMode, setSlowMode] = useState('0');
   const path = '/moderation/junctions/' + roomId;
+  const current = useQuery({ queryKey: ['moderation-settings', roomId],
+    queryFn: () => authorized<{ topic: string; slowModeSeconds: number }>(path + '/settings'), retry: false });
+  useEffect(() => {
+    if (current.data) { setTopic(current.data.topic); setSlowMode(String(current.data.slowModeSeconds)); }
+  }, [current.data]);
   const reports = useQuery({ queryKey: ['moderation-reports', roomId],
     queryFn: () => authorized<VoiceReport[]>(path + '/reports'), retry: false });
   const restriction = useMutation({
@@ -131,15 +168,29 @@ export function ModerationDialog({ roomId, close }: { roomId: string; close: () 
       authorized(path + '/restrictions', 'POST', { guestId, action }),
     onSuccess: () => setDone('Voice restriction applied.'),
   });
-  return <Dialog title="Voice moderation" close={close}>
+  const remove = useMutation({ mutationFn: (id: string) => authorized(path + '/messages/' + id, 'DELETE'),
+    onSuccess: () => setDone('Message deleted.') });
+  const settings = useMutation({ mutationFn: () => authorized(path + '/settings', 'PATCH', { topic, slowModeSeconds: Number(slowMode) }),
+    onSuccess: () => { setDone('Room settings saved.'); void cache.invalidateQueries({ queryKey: ['room', roomId] }); } });
+  return <Dialog title="Voice moderation" close={close} className="managed-rooms">
     {done && <p role="status">{done}</p>}
     {reports.isPending && <Spinner label="Loading reports"/>}
     {reports.error && <Notice text={errorText(reports.error)}/>}
     {restriction.error && <Notice text={errorText(restriction.error)}/>}
+    {remove.error && <Notice text={errorText(remove.error)}/>}
+    {settings.error && <Notice text={errorText(settings.error)}/>}
+    {current.error && <Notice text={errorText(current.error)}/>}
+    {current.isSuccess && <form onSubmit={event => { event.preventDefault(); settings.mutate(); }}>
+      <label>Conversation topic<Input value={topic} maxLength={100} onChange={event => setTopic(event.target.value)}/></label>
+      <label>Slow mode seconds<Input type="number" min={0} max={60} required value={slowMode} onChange={event => setSlowMode(event.target.value)}/></label>
+      <Button disabled={settings.isPending}>Save room settings</Button>
+    </form>}
     {reports.data?.length === 0 && <Empty>No reports for this Junction.</Empty>}
     <div className="social-list">{reports.data?.map(row => <article className="social-person" key={row._id}>
       <p>{row.reason}</p>
+      {row.evidence && <blockquote>{row.evidence}</blockquote>}
       <div className="social-actions">
+        {row.messageId && <Button disabled={remove.isPending} onClick={() => remove.mutate(row.messageId!)}>Delete reported message</Button>}
         <Button disabled={restriction.isPending} onClick={() => restriction.mutate({ guestId: row.targetId, action: 'kick' })}>Kick for 5 minutes</Button>
         <Button className="danger" disabled={restriction.isPending}
           onClick={() => restriction.mutate({ guestId: row.targetId, action: 'ban' })}>Ban from voice</Button>
