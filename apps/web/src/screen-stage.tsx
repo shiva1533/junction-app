@@ -38,7 +38,7 @@ export function ScreenStage({ screen, rate, stop }: { screen: ScreenView; rate: 
     data-chat={chatVisible ? 'shown' : 'hidden'} aria-label="Shared screen">
     <div className="screen-heading">
       <Avatar avatar={screen.sharer.avatar} photo={screen.sharer.photo}/>
-      <span className="screen-sharer">{screen.local ? 'Your screen' : screen.sharer.nickname}</span>
+      <span className="screen-sharer">{screen.local ? 'Your screen' : screen.sharer.nickname + ' is sharing'}</span>
       <span className="screen-live"><i className="live-dot"/> Live screen</span>
       {rate !== null && <span className="screen-rate" title="Measured screen media bitrate across current peers">{rate} kbps</span>}
       {!screen.local && screen.audioActive && <Button disabled={!screen.audio} onClick={() => void toggleSound()}

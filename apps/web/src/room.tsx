@@ -387,6 +387,8 @@ function RoomContent({ roomId, recovering, recoveryError, retry }: { roomId: str
     finally { setShuffling(false); }
   }
 
+  const publicRooms = discovery.data?.rooms.filter(entry => entry.visibility !== 'private' && entry.kind !== 'direct' && entry.kind !== 'group') ?? [];
+  const roomSearch = city.trim().toLowerCase();
   return <main ref={shell} className="room-shell" data-nav-open={navOpen} data-chat-open={chatOpen} data-tablet-chat-hidden={tabletChatHidden}>
     <aside id="room-navigation" className="room-nav glass-sidebar" aria-label="Junction navigation">
       <Link to="/" aria-label="Junction home" onClick={event => { event.preventDefault(); requestExit(); }}><Logo/></Link>
@@ -394,22 +396,24 @@ function RoomContent({ roomId, recovering, recoveryError, retry }: { roomId: str
         <Button onClick={() => requestExit()} disabled={leaving}><Compass size={17}/> Discover</Button>
         <Button onClick={() => requestExit('/messages')} disabled={leaving}><MessageCircle size={17}/> Messages</Button>
       </nav>
-      <Input value={city} onChange={event => setCity(event.target.value)} placeholder="Find a city" aria-label="Find a city"/>
+      <Input value={city} onChange={event => setCity(event.target.value)} placeholder="Find a room or city" aria-label="Find a room or city"/>
       <select aria-label="Room category" value={category} onChange={event => setCategory(event.target.value)}>
-        <option value="">All categories</option>{[...new Set(discovery.data?.rooms.map(entry => entry.category))].map(value => <option key={value}>{value}</option>)}
+        <option value="">All categories</option>{[...new Set(publicRooms.map(entry => entry.category))].map(value => <option key={value}>{value}</option>)}
       </select>
-      <nav aria-label="City Junctions">{discovery.data?.rooms.filter(entry => entry.city.toLowerCase().includes(city.trim().toLowerCase()) && (!category || entry.category === category)).map(entry =>
+      <nav aria-label="Public Junctions">{publicRooms.filter(entry =>
+        (entry.city + ' ' + entry.name).toLowerCase().includes(roomSearch) && (!category || entry.category === category)).map(entry =>
         <Button disabled={leaving || switching || entry.full || entry.slug === roomId} key={entry.slug} onClick={event => {
           if (entry.protected) { explorerTrigger.current = event.currentTarget; setSwitchError(''); setExploring(true); }
           else chooseRoom(entry);
-        }}>{entry.city}</Button>)}</nav>
+        }}>{entry.kind === 'custom' ? entry.name : entry.city}</Button>)}</nav>
     </aside>
     <div className="room-main">
       <header className="room-header">
         <Button className="room-nav-toggle" aria-label="Toggle Junction navigation" aria-expanded={navOpen} aria-controls="room-navigation"
           onClick={() => setNavOpen(open => !open)}><Menu size={19}/></Button>
         <div className="room-heading"><h1 tabIndex={-1}>{room.data?.name ?? 'Junction'}</h1>
-          <div className="room-heading-meta">{room.data && <span>{room.data.city}</span>}<div className="room-voice-status" ref={setStatusTarget}/></div>
+          <div className="room-heading-meta">{room.data && <span>{room.data.city}{room.data.kind === 'custom' && ' · ' + room.data.category}</span>}
+            <div className="room-voice-status" ref={setStatusTarget}/></div>
         </div>
         <div className="room-header-actions">
           {joined && <Button className="room-icon-button" aria-label="Explore Junctions" title="Explore Junctions" onClick={event => {

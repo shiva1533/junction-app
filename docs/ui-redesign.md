@@ -1,43 +1,38 @@
-# Junction glass redesign
+# Junction responsive purple redesign
 
-The existing React routes and data flows support this visual refresh. Vite compiles Tailwind v4 from `styles.css`. The theme and glass treatments sit alongside the existing discovery, room, and settings layout sheets.
+The redesign follows Updates(1).txt. The original interface already had shared React Router routes, accessible UI primitives, responsive grids and real-time room controls. The warm dark palette, tinted overlays and gradients made navigation, surfaces and actions compete. The new design uses opaque surfaces, distinct hierarchy, and a consistent purple brand across the same application.
 
-## UI audit and implementation
+## Theme and preferences
 
-| Screen | Original issue | Redesign and reusable parts | Responsive and functional checks |
-| --- | --- | --- | --- |
-| Shell and Discovery | Flat layers gave the hero, navigation, cards and controls similar visual weight | Amber create action, sage navigation, ambient hero with Junction’s audio artwork, consistent cover ratios, restrained card lift, and real online and voice counts. Reuses Logo, Button, JunctionCard and AccountMenu. | Four columns on wide desktops, three on medium desktops, two on tablets and larger phones, and one on narrow phones. Collapsible sidebar and safe-area mobile navigation. Catalog and ranking use existing data. |
-| Account and guest entry | The split layout needed a more distinct form surface and quieter decoration | Frosted account card and dialogs, a sage serif accent and the existing abstract voice artwork. Reuses guest entry, registration, recovery, and existing form validation. | Single column on phones, split layout on desktop, native dialog focus and Escape behavior. |
-| Junction room and voice | Flat surfaces made the participant grid, voice controls, and room information compete | Raised voice tiles with genuine speaking indicators, an elevated control bar, contextual settings, and a public-room link for inviting someone from the empty lounge. Reuses VoiceBoundary, RoomVoice, Disclosure and ScreenStage. | Right-side chat on desktop, collapsible chat on tablet, and dedicated chat on mobile. Screen sharing retains the theater view, fullscreen, audio controls, and Stop Sharing. |
-| Live Chat and Messages | Conversation rows and chat text lacked clear grouping | Distinct sent and received bubbles, quiet timestamps, anchored composer, compact inbox rows, and the shared account menu. Reuses ChatPanel for Junction and private threads. | Draft and scroll state survive layout changes. Existing thread search, unread filters, reactions, replies, editing, moderation and read receipts use current integrations. |
-| Friends and profiles | Full metadata and multiple controls made the Friends list dense | Compact avatar and presence rows, contextual profile and message actions, and detailed profiles for relationship management. Pending request and unblock controls remain accessible. | Friends, Requests and Blocked sit in one dialog. Online state comes from the existing privacy-aware response. |
-| Create Room, My Rooms and moderation | A single crowded form put submission below the mobile fold and mixed destructive and ordinary settings | Room details, access and personalization groups, a live room preview, a persistent submit row, and distinct invite and moderation sections. Reuses existing form, modal and validation logic. | Full-height editor on phones with independent scrolling and a safe-area footer. Owner and moderator checks retain their existing authorization paths. |
-| Account Settings and feedback | Secondary cards, settings navigation, and feedback used inconsistent elevations | Shared dialog surfaces, quieter settings cards, amber selections, red error notices, and a separate success color. Profile, Appearance, Notifications, and Recovery remain in one settings dialog. | Full-height settings on mobile. Light mode, saved accents, profile covers, chat patterns, seasonal decorations, and notification choices remain supported. |
+Light Purple defaults to a `#FCFBFF` canvas, white panels, `#7029D9` actions and `#F3ECFF` selected surfaces. Dark Purple uses a `#0F0D18` canvas, `#1D182B` cards and a soft `#A78BFA` primary action. `apps/web/src/theme.css` is the source for component colors, focus, danger, surface and spacing tokens.
 
-Multiplayer games, Music Together, and virtual gifts are pending in the current repository. See [Phase 3 status](phase-3-status.md) for their implementation status.
+Appearance still stores `Light` or `Dark` through the existing API. New or unset preferences use Light and Violet. Existing explicit modes, accents, chat patterns, seasonal settings and personal card themes keep their saved values. Custom accents color supporting controls and personal touches. Primary actions use the brand purple. The browser applies the last saved appearance before the first render while restoring the session. The server profile takes precedence after recovery.
 
-## Design system
+Inter uses the upstream variable font with a system fallback. The original headphone illustration is a 540 px WebP at approximately 30 KiB. City artwork uses the existing assets and room data.
 
-- `theme.css` contains dark and light tokens. The main dark colors are `#0b0f0d`, `#101612`, `#171c18`, and `#1d251f`. Amber `#e7a65b` marks primary actions, sage `#b5c99a` supports calmer and voice states, green `#82c99b` signals connection, and red `#e77f79` anchors errors and destructive actions.
-- `glass.css` provides shared panels, cards, sidebars, dialogs, popovers, navigation and toolbars. Input and button states share the same tokens. Neutral dark glass uses 3.5%, 4.5%, and 6.5% white tints with restrained borders. Light mode uses independent readable colors.
-- Interface typography uses Inter when installed, followed by Segoe UI and a system sans-serif. Georgia italic is reserved for editorial headlines. The spacing scale runs from 4 to 48 px, with 11 px control, 15 px card, and 20 px dialog radii.
+## Updated screens
 
-## Rendering and accessibility
-
-Blur is reserved for elevated controls, dialogs, menus, and the mobile dock. Large workspace surfaces and repeated cards use static CSS gradients. Nested popovers use opaque surfaces, and reduced-transparency preferences and unsupported browsers get solid fallbacks. Short transitions respect reduced motion. The design reuses original local artwork, native dialogs, visible focus states, and the existing lazy-loaded routes.
+| Screen | Redesign |
+| --- | --- |
+| Shell and account entry | Purple waveform identity, compact community indicator, optional guest entry, shared modal styling and a responsive sign-in layout. The mobile dock remains on Discover, the Messages list, Friends and My Rooms. |
+| Discover | Explore Rooms hero, one primary Join Random action, secondary creation action, catalog-driven category chips, public room total and minimal room cards. Search, favorites, trending, activity and sort continue using the live catalog. |
+| Junction room | Violet surfaces, a more readable small-screen header, purple speaking highlights, a flexible participant area and an elevated toolbar. The existing Explorer, consent flow, reactions, invites, screen sharing and exit behavior are reused. |
+| Live Chat and Messages | Purple sent bubbles, neutral received bubbles, clearer selected conversations and an icon-based conversation notification control. Chat retains its desktop panel and focused mobile layout. |
+| Friends, room management and settings | Shared opaque cards, lighter separators, consistent alerts and accessible theme swatches. Existing room creation, validation, moderation, friendship and account actions retain their authorization. |
+| Social activities | Private matchmaking uses the new surfaces. Games, synchronized music and gifts have no implemented screens in this checkout. |
 
 ## Verification
 
-The Chromium product fixtures exercise Discovery and the room at 360, 390, 430, 768, 1024, and 1440 px, plus a 320 px stress case. They cover chat state across layout changes, voice consent, public invitations, theater and stop-sharing controls with a fixture capture source, friend profiles, room form validation, and saved appearance preferences. Desktop and mobile renders were inspected. The compiled CSS was 16.74 kB gzip. Sampled dark and light text pairs measured between 5.49:1 and 14.35:1 contrast.
+Desktop Chrome and Pixel 7 emulation exercise 360, 375, 390, 414, 430, 768, 1024, 1280, 1440 and 1920 px, with 320 px stress checks. Fixtures cover navigation and category filtering, guest entry, favorites, room forms, voice consent and simulated room signaling, screen-sharing controls, chat, private alerts, switching rooms and appearance settings.
+
+See [testing](testing.md) for the environment flags. Browser fixtures verify the application UI and the native Chromium test verifies local tab capture. Live peer audio and display sharing require a working ICE path. Physical mobile checks require real devices.
 
 | Command | Result |
 | --- | --- |
-| `npm run typecheck` | Passed. |
-| `npm run build` | Passed. Vite reported the existing entry-chunk size warning. |
-| `npm test` | 47 passed. Eight MongoDB-backed cases skipped in the standard run. |
-| `npm run test:presence` | Two passed. |
-| `npm run e2e -- product screen-native` | 11 passed with the product and native-browser modes enabled. Native picker verification is desktop-only. |
-| `npx vitest run tests/integration.spec.ts tests/account-settings.spec.ts` with a local test MongoDB URI | Blocked at database setup with `EACCES`. |
-| `npm run e2e -- voice-mesh --project desktop` with browser mesh and screen-sharing modes enabled | Two cases timed out at ICE negotiation. End-to-end peer media remains unverified. |
+| `npm run typecheck` and `npm run build` | Passed. The existing entry-chunk size warning remains. |
+| `npm test` and `npm run test:presence` | 48 Vitest and two presence tests passed. The standard run skips eight MongoDB-backed cases. |
+| `npm run e2e -- product screen-native --timeout=45000` | 11 passed, with one intentional mobile skip for the native desktop capture test. Light Discover, Dark voice room and Appearance screenshots were reviewed. |
+| `npx vitest run tests/integration.spec.ts tests/account-settings.spec.ts` with `TEST_MONGODB_URI` | Blocked during setup by `EACCES` connecting to the local MongoDB port. |
+| `npm run e2e -- voice-mesh --project desktop` with mesh and screen-sharing checks enabled | Both cases timed out at ICE negotiation, reproducing the earlier result. |
 
-See [Testing](testing.md) for the required environment settings. Physical-device rendering performance still needs measurement.
+Sampled main text, secondary text and primary-action pairs measured 5.92:1 to 17.20:1. The search and composer borders measured 3.10:1 or better against their intended control surfaces. The production build reports 17.76 kB gzipped CSS and 159.99 kB gzipped entry JavaScript, each about 0.2 kB above the baseline.

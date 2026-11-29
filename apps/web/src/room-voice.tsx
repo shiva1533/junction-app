@@ -327,7 +327,7 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, directCa
             {person.hand && <Hand size={15} aria-label="Hand raised"/>}{person.speaking && <span className="sr-only">Speaking</span>}</div>
           </div>)}
         </div>
-        {!directCall && !state.people.length && <div className="voice-alone"><p>You’re the first one here. Others can join the conversation anytime.</p>{aloneAction}</div>}
+        {!directCall && !state.people.length && <div className="voice-alone"><p>You're the first one here.</p>{aloneAction}</div>}
       </div>}
       {!!voiceAllowed && (match.status !== 'idle' || directCall) && <div className="match-controls" aria-label="Private matching">
         {match.status === 'idle' && matchButton}

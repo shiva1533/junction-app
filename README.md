@@ -6,6 +6,8 @@ Browse public Junctions as a guest or open **Log in** to use an optional account
 
 **Discover** combines official cities and public community rooms. Search cities, titles, categories and conversation topics, or use **Join Random** for a server-selected public room. Desktop uses a sidebar and smaller screens use bottom navigation. On Discover, open Account settings from the top-right avatar menu. See the [homepage audit](docs/homepage-audit.md) for navigation and ranking details.
 
+Junction defaults to Light Purple. Choose Dark Purple in **Account settings → Appearance**. See the [responsive redesign](docs/ui-redesign.md) for theme behavior and testing.
+
 Use **Create room** for a public or invite-only room and **My rooms** to reopen or manage rooms you created. Use **Messages** to chat privately with friends, create groups, and start a direct voice call after both friends open the conversation. See [room and messaging behavior](docs/private-rooms-and-messages.md) for access and retention details.
 
 In a voice space or accepted direct call, use **Share Screen** to open the browser picker. Screen sharing options include lower bandwidth and optional display audio. See [screen sharing](docs/screen-sharing.md) for supported behavior and verification.

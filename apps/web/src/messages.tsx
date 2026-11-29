@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router';
-import { ArrowLeft, MessageCircle, Plus, Users } from 'lucide-react';
+import { ArrowLeft, Bell, BellOff, DoorOpen, MessageCircle, Plus, Users } from 'lucide-react';
 import { avatars, type Conversation, type FriendsPage, type Guest, type OwnProfile } from '@junction/shared';
 import { authorized, errorText, identity } from './api';
 import { clearFriendNotice, useFriendNotice } from './account-preferences';
@@ -34,10 +34,13 @@ export default function MessagesPage({ recovering, recoveryError, retry }: { rec
 
   return <main className={'inbox' + (current ? ' inbox-selected' : '')}>
     <aside className="inbox-list glass-sidebar">
-      <Link to="/" aria-label="Junction home"><Logo/></Link>
-      <div className="panel-heading"><h1>Messages</h1>{guest && <div className="settings-options">
-        <Button className="inbox-friends" onClick={() => { clearFriendNotice(); setDialog('friends'); }}><Users size={17}/> Friends {socialUnread && <i className="live-dot" aria-label="Unread friend updates"/>}</Button>
-        <AccountMenu guest={guest} fail={setAccountError}/></div>}</div>
+      <header className="inbox-brand"><Link to="/" aria-label="Junction home"><Logo/></Link>
+        {guest && <AccountMenu guest={guest} fail={setAccountError}/>}</header>
+      <div className="panel-heading"><h1>Messages</h1></div>
+      {guest && <nav className="inbox-desktop-links" aria-label="Social navigation">
+        <Button onClick={() => { clearFriendNotice(); setDialog('friends'); }}><Users size={16}/> Friends {socialUnread && <i className="live-dot" aria-label="Unread friend updates"/>}</Button>
+        <Link className="button" to="/?section=rooms"><DoorOpen size={16}/> My Rooms</Link>
+      </nav>}
       {accountError && <Notice text={accountError}/>}
       {recovering && <Spinner label="Recovering session"/>}
       {recoveryError && <Notice text={recoveryError} retry={retry}/>}
@@ -134,8 +137,10 @@ function ConversationPanel({ guest, conversation, close }: { guest: OwnProfile; 
           conversation.online === undefined ? 'Private conversation' : conversation.online ? 'Online' : 'Offline'}</small></div>
       {conversation.kind === 'direct' && members[0] && <Button onClick={() => setPerson(members[0])}>Profile</Button>}
       {conversation.kind === 'group' && <Button onClick={() => setManage(true)}>Members</Button>}
-      {!conversation.blocked && <Button disabled={muting} onClick={() => void toggleMute()}>
-        {conversation.muted ? 'Unmute conversation' : 'Mute conversation'}</Button>}
+      {!conversation.blocked && <Button className="thread-notifications" disabled={muting} onClick={() => void toggleMute()}
+        aria-label={conversation.muted ? 'Unmute conversation' : 'Mute conversation'}
+        title={conversation.muted ? 'Unmute conversation' : 'Mute conversation'}>
+        {conversation.muted ? <BellOff size={17} aria-hidden="true"/> : <Bell size={17} aria-hidden="true"/>}</Button>}
       {!close && <div className="thread-settings"><AccountMenu guest={guest} fail={setError}/></div>}
     </header>
     {error && <Notice text={error}/>}

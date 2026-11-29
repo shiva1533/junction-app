@@ -15,12 +15,18 @@
   min-width: 0; display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
 }
 .room-heading-meta { color: var(--muted); margin-top: 6px; font-size: .76rem; gap: 3px 10px; }
-.room-heading-meta > span { color: var(--sage); }
+.room-heading-meta > span { color: var(--brand); }
 .room-voice-status { gap: 3px 10px; }
 .room-header-actions { display: flex; align-items: center; gap: 3px; }
+.room-header .leave-room { color: var(--danger-ink); }
 .room-header :is(.room-icon-button, .room-nav-toggle, .room-actions summary),
 .voice-settings summary {
   min-height: 42px; width: 40px; padding: 0; border-color: transparent; background: transparent;
+}
+@media (max-width: 419px) {
+  .room-shell .room-header { display: grid; grid-template-columns: auto minmax(0, 1fr); row-gap: 3px; }
+  .room-shell .room-header .room-heading { grid-column: 2; }
+  .room-shell .room-header .room-header-actions { grid-column: 1 / -1; justify-self: end; }
 }
 .room-actions summary { position: relative; }
 .room-actions summary i { position: absolute; inset: 6px 5px auto auto; }
@@ -44,21 +50,21 @@
 .room-nav nav .button:hover:enabled { border-color: transparent; background: var(--surface); color: var(--ink); }
 .room-nav input, .room-nav select { font-size: .83rem; padding: 8px; }
 .room-nav nav[aria-label="City Junctions"] { margin-top: 5px; }
-.room-nav nav[aria-label="City Junctions"] button:disabled { color: var(--sage); opacity: 1; background: var(--surface); }
+.room-nav nav[aria-label="City Junctions"] button:disabled { color: var(--brand); opacity: 1; background: var(--surface); }
 .room-workspace { gap: 12px; overscroll-behavior: contain; }
 .room-workspace .voice-panel {
   display: flex; flex-direction: column; gap: 10px; padding: clamp(12px, 2.5vw, 24px);
   border: 0; border-radius: 17px; background: var(--secondary);
 }
 .room-workspace:not(:has(.screen-stage)) .voice-panel { flex: 1 0 auto; }
-.room-workspace .voice-panel .panel-heading h2 { color: var(--sage); font-size: 1rem; }
+.room-workspace .voice-panel .panel-heading h2 { color: var(--brand); font-size: 1rem; }
 .voice-panel-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .voice-settings .ui-disclosure-content { padding: 13px; }
 .voice-settings h3 { color: var(--ink); font-size: .93rem; font-weight: 700; }
 .voice-settings :is(.voice-volume, .voice-quality, .screen-options) { margin-top: 10px; color: var(--muted); }
 .voice-settings :is(.voice-volume, .voice-quality) { justify-content: space-between; }
 .voice-settings input[type=range] { width: min(100px, 46%); }
-.voice-settings input[type=checkbox] { accent-color: var(--orange); }
+.voice-settings input[type=checkbox] { accent-color: var(--accent); }
 .voice-settings .screen-options { padding: 8px 0 0; border: 0; border-top: 1px solid var(--line); }
 .voice-settings .screen-options legend { padding-right: 7px; color: var(--ink); }
 .voice-settings .screen-options label { display: flex; justify-content: space-between; margin-right: 0; }
@@ -92,9 +98,9 @@
 .voice-person-name small, .voice-peer-status { color: var(--muted); }
 .voice-peer-status { font-size: .69rem; }
 .room-workspace .voice-badges { color: var(--muted); justify-content: center; }
-.room-workspace .voice-badges [aria-label="Hand raised"] { color: var(--orange); }
+.room-workspace .voice-badges [aria-label="Hand raised"] { color: var(--accent); }
 .room-workspace .person-speaking {
-  border-color: var(--sage); box-shadow: 0 0 0 3px color-mix(in srgb, var(--sage) 22%, transparent); animation: none;
+  border-color: var(--brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 22%, transparent); animation: none;
 }
 .voice-alone { margin-inline: auto; color: var(--muted); max-width: 37ch; text-align: center; font-size: .84rem; text-wrap: balance; }
 .room-workspace .match-controls { padding-top: 0; }
@@ -104,12 +110,12 @@
 .room-toolbar .voice-controls .button { min-height: 44px; padding-inline: clamp(8px, 1vw, 14px); gap: 6px; font-size: .8rem; border-color: transparent; }
 .room-toolbar .voice-controls .button:hover:enabled { border-color: var(--olive-line); }
 .room-toolbar .voice-controls .button:is([data-active=true], .screen-sharing-active) {
-  background: var(--orange-muted); color: var(--orange);
+  background: var(--accent-soft); color: var(--accent);
 }
 .room-toolbar .tablet-chat-toggle { display: none; }
 .room-info-name { margin-top: 10px; font-size: 1.1rem; font-weight: 700; }
 .room-info-meta { color: var(--muted); font-size: .83rem; margin: 4px 0 10px; }
-.room-info-topic { margin-top: 9px; color: var(--sage); }
+.room-info-topic { margin-top: 9px; color: var(--brand); }
 .room-info-topic[data-theme] { background: var(--room-tone); padding: 7px 10px; border-radius: 8px; }
 .room-info-roster { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px; }
 
@@ -122,10 +128,10 @@
   display: grid; place-items: center; align-content: center; min-height: 100%; gap: 7px; padding: 15px 0;
   text-align: center; color: var(--muted);
 }
-.chat-empty > svg { color: var(--sage); }
+.chat-empty > svg { color: var(--brand); }
 .chat-empty p { color: var(--ink); font-weight: 650; }
 .chat-empty .starter {
-  white-space: normal; min-height: 40px; background: transparent; color: var(--sage); margin-top: 7px;
+  white-space: normal; min-height: 40px; background: transparent; color: var(--brand); margin-top: 7px;
 }
 .chat-panel .chat-date { display: flex; align-items: center; gap: 10px; margin: 7px 0; padding: 0; }
 .chat-date::before, .chat-date::after { content: ""; flex: 1; height: 1px; background: var(--line); }
@@ -149,7 +155,7 @@
   padding: 4px 8px; min-height: 34px; border-radius: 9px; border: 1px solid transparent; background: var(--surface); font-size: .8rem;
 }
 .message-reactions [aria-pressed=true], .message-actions [aria-pressed=true] {
-  background: var(--orange-muted); border-color: var(--accent-line);
+  background: var(--accent-soft); border-color: var(--accent-line);
 }
 .message-action-group { margin-top: 6px; }
 .message-action-group .message-actions { flex-basis: 100%; margin: 0; }
@@ -159,7 +165,7 @@
 .chat-panel .composer-row .button { min-width: 42px; padding-inline: 0; }
 .chat-panel .reply-preview { padding-inline: 8px 0; background: var(--surface); border-radius: 8px; overflow-wrap: anywhere; }
 .chat-panel .reply-preview .button { border-color: transparent; background: transparent; }
-.chat-panel .typing { color: var(--sage); padding-inline: 13px; }
+.chat-panel .typing { color: var(--brand); padding-inline: 13px; }
 
 @media (min-width: 1080px) {
   .room-shell {

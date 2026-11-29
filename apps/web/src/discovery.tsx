@@ -99,10 +99,13 @@ export function Discovery({ recovering, recoveryError, retry }: { recovering: bo
   const all = result.data?.rooms ?? [];
   const favorites = guest ? pendingFavorites ?? guest.favoriteRooms ?? [] : [];
   const activeView = !guest && view === 'Favorites' ? 'All' : view;
-  const rooms = discoveryRooms(all, { search: keyword, category, view: activeView, sort, favorites });
+  const categories = [...new Set(all.map(room => room.category))].filter(value => value !== 'City').sort();
+  const cityOnly = category === 'City';
+  const rooms = discoveryRooms(cityOnly ? all.filter(room => !room.kind || room.category === 'City') : all,
+    { search: keyword, category: cityOnly ? '' : category, view: activeView, sort, favorites });
   const recent = (guest?.recentRooms ?? []).flatMap(slug => {
     const room = all.find(entry => entry.slug === slug);
-    return room && (!category || room.category === category) ? [room] : [];
+    return room && (!category || room.category === category || cityOnly && !room.kind) ? [room] : [];
   }).slice(0, 4);
   const loadingSearch = search !== keyword;
   const unavailable = recovering || !!recoveryError;
@@ -181,8 +184,8 @@ export function Discovery({ recovering, recoveryError, retry }: { recovering: bo
       <header className="site-header"><div className="header-inner">
         <Link to="/" aria-label="Junction home"><Logo/></Link>
         <div className="header-actions">
-          <span className="online-total"><i className={result.data?.online ? 'live-dot' : 'idle-dot'} aria-hidden="true"/>
-            {result.data ? result.data.online + ' online' : 'Online count unavailable'}</span>
+          {result.data && <span className="online-total"><i className={result.data.online ? 'live-dot' : 'idle-dot'} aria-hidden="true"/>
+            {result.data.online} online</span>}
           {guest ? <AccountMenu guest={guest} fail={setFailure}/> : <Link className="button" to="/account">Log in</Link>}
         </div>
       </div></header>
@@ -195,10 +198,14 @@ export function Discovery({ recovering, recoveryError, retry }: { recovering: bo
         </Suspense> : <>
         <section className="hero">
           <div className="hero-content">
-            <h1>Find your <em>people.</em></h1>
-            <p>Discover conversations, meet new people, and find your place.</p>
+            <h1>Explore Rooms</h1>
+            <p>Join a room to talk, chat, or vibe together. No sign-up needed.</p>
+            <div className="discover-directory-actions">
+              <Button className="primary" disabled={random || unavailable} onClick={() => void joinRandom()}><Shuffle size={17}/>{random ? 'Finding a Junction…' : 'Join Random'}</Button>
+              <Button disabled={unavailable} onClick={() => go('create')}><Plus size={17}/> Create Room</Button>
+            </div>
           </div>
-          <img className="hero-art" src="/cities/hero.svg" alt=""/>
+          <img className="hero-art" src="/headphones.webp" alt="" width={540} height={540} fetchPriority="high"/>
         </section>
         {recoveryError && <Notice text={recoveryError} retry={retry}/>}
         {location.state?.exitNotice === true && <Notice text="You left the Junction on this device. Server cleanup could not be confirmed. It retries with your next authenticated request."/>}
@@ -212,32 +219,31 @@ export function Discovery({ recovering, recoveryError, retry }: { recovering: bo
         </div>}
         <section id="junctions" ref={directory} className="directory" aria-labelledby="discover-heading">
           <div className="section-heading"><h2 id="discover-heading">Discover Junctions</h2>
-            <div className="discover-directory-actions">
-              <Button disabled={random || unavailable} onClick={() => void joinRandom()}><Shuffle size={17}/>{random ? 'Finding a Junction…' : 'Join Random'}</Button>
-              <Button className="primary" disabled={unavailable} onClick={() => go('create')}><Plus size={17}/> Create Room</Button>
-            </div>
+            {result.data && <span className="discover-result">{all.length} public {all.length === 1 ? 'room' : 'rooms'}</span>}
           </div>
           <div className="discover-toolbar">
             <form role="search" className="search" onSubmit={event => { event.preventDefault(); setKeyword(search); setLimit(pageSize); }}>
               <Search size={17} aria-hidden="true"/><Input type="search" maxLength={100} value={search}
-                onChange={event => setSearch(event.target.value)} placeholder="Search Junctions…" aria-label="Search Junctions"
+                onChange={event => setSearch(event.target.value)} placeholder="Search rooms or cities" aria-label="Search Junctions"
                 onKeyDown={event => { if (event.key === 'Escape') setSearch(''); }}/>
             </form>
-            <label><span className="sr-only">Filter by category</span><select value={category} onChange={event => { setCategory(event.target.value); setLimit(pageSize); }}>
-              <option value="">All categories</option>{[...new Set(all.map(entry => entry.category))].sort().map(value => <option key={value}>{value}</option>)}
-            </select></label>
             {activeView !== 'Trending' && <label><span className="sr-only">Sort Junctions</span><select value={sort}
               onChange={event => { setSort(event.target.value as DiscoverySort); setLimit(pageSize); }}>
               <option>Most Active</option><option>Most Voice Participants</option><option>Recently Active</option>
               {all.some(room => room.createdAt) && <option>Recently Created</option>}
             </select></label>}
           </div>
+          <div className="discover-categories" role="group" aria-label="Filter by category">
+            {['', 'City', ...categories].map(value => <Button key={value} aria-pressed={value === category}
+              onClick={() => { setCategory(value); setLimit(pageSize); }}>{value || 'All Rooms'}</Button>)}
+          </div>
           <div className="discover-views">
             <div className="tabs" role="group" aria-label="Discovery views">{views.map(label =>
               <Button className={label === activeView ? 'selected' : ''} aria-pressed={label === activeView} key={label}
                 disabled={label === 'Favorites' && unavailable} onClick={() => label === 'Favorites' ? go('favorites') : selectView(label)}>{label}</Button>)}</div>
           <p className="discover-result" role="status">{loadingSearch ? 'Searching Junctions…' :
-            result.data ? rooms.length + (rooms.length === 1 ? ' Junction' : ' Junctions') : ''}</p>
+            result.data && (keyword.trim() || category || activeView !== 'All') ?
+              rooms.length + (rooms.length === 1 ? ' Junction' : ' Junctions') : ''}</p>
           </div>
           {result.isPending && <Skeleton/>}
           {result.isError && <Notice text={errorText(result.error)} retry={() => void result.refetch()}/>}

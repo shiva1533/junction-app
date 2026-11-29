@@ -99,7 +99,7 @@ export function ProfileDialog({ close, complete, accountNext }: {
       (accountNext.includes('#') ? '#' + accountNext.split('#')[1] : '')}>Log in or create an account</Link>}
   </Dialog>;
 }
-export function Logo() { return <span className="logo"><span><AudioLines size={20}/></span>junction.</span>; }
+export function Logo() { return <span className="logo"><span><AudioLines size={20} aria-hidden="true"/></span>junction.</span>; }
 export function JunctionCard({ room, join, disabled, favorite, onFavorite }: {
   room: Junction; join: () => void; disabled?: boolean; favorite?: boolean; onFavorite?: () => void;
 }) {
@@ -111,10 +111,11 @@ export function JunctionCard({ room, join, disabled, favorite, onFavorite }: {
           aria-label={(favorite ? 'Remove favorite ' : 'Save favorite ') + room.name} onClick={onFavorite}><Star size={16}/></Button>}
       </div>
       <div className="discover-card-meta"><Users size={14} aria-hidden="true"/><span>{room.online} online</span>
-        {!!room.voice && <span className="discover-live"><i className="live-dot" aria-hidden="true"/> {room.voice} in voice</span>}</div>
+        {!!room.voice && <span className="discover-live"><i className="live-dot" aria-hidden="true"/> {room.voice} in voice</span>}
+        {room.kind === 'custom' && <span className="discover-custom-category">{room.category}</span>}</div>
       <Button className="join-button" onClick={join} disabled={disabled || room.full}
         aria-label={room.full ? room.name + ' is full' : 'Join ' + room.name}>
-        {room.full ? 'Room full' : <>Join Junction <ArrowRight size={15} aria-hidden="true"/></>}
+        {room.full ? 'Room full' : <>Join <ArrowRight size={15} aria-hidden="true"/></>}
       </Button>
     </div>
   </article>;

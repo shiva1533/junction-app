@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 
 const output = resolve('apps/web/dist');
-const mime: Record<string, string> = { js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', html: 'text/html' };
+const mime: Record<string, string> = { js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', webp: 'image/webp', html: 'text/html' };
 
 function socketFixture(receive: (event: string, data: any, reply: (data: unknown) => void, sid: string) => void = () => {}) {
   type Connection = { queued: string[]; poll?: (packets: string[]) => void };
@@ -179,6 +179,13 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
     await page.getByRole('button', { name: 'Accept and enable voice' }).click();
     await expect(page.getByText('1 in voice', { exact: true })).toBeVisible();
     await expect(page.getByText('Room Guest (you)')).toBeVisible();
+    await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(15, 13, 24)');
+    if (!desktop) {
+      const mic = await page.getByRole('button', { name: 'Unmute microphone' }).boundingBox();
+      const leave = await page.getByRole('button', { name: 'Leave voice', exact: true }).boundingBox();
+      expect(Math.abs(mic!.y - leave!.y)).toBeLessThan(2);
+    }
+    await page.screenshot({ path: test.info().outputPath('dark-room.png') });
     await expect(page.getByRole('navigation', { name: 'Discovery navigation' })).toBeHidden();
     await page.getByRole('button', { name: 'Explore Junctions' }).click();
     const explorer = page.getByRole('dialog', { name: 'Explore Junctions' });
@@ -265,7 +272,7 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
     await expect(info.getByText(room.description)).toBeVisible();
     await info.getByRole('button', { name: 'Close', exact: true }).click();
     if (desktop) {
-      for (const width of [360, 390, 430, 768, 1024, 1440]) {
+      for (const width of [360, 375, 390, 414, 430, 768, 1024, 1280, 1440, 1920]) {
         await page.setViewportSize({ width, height: 800 });
         await expect(page.getByRole('button', { name: 'Unmute microphone' })).toBeInViewport();
         await expect(page.getByRole('button', { name: 'Leave voice', exact: true })).toBeInViewport();
@@ -369,7 +376,7 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
   }
 });
 
-test('warm-dark discovery, account tabs and optional guest entry at the project viewport', async ({ page }) => {
+test('purple discovery, account tabs and optional guest entry at the project viewport', async ({ page }) => {
   test.skip(process.env.TEST_PRODUCT_UI !== '1', 'Build the app and set TEST_PRODUCT_UI=1 to run this UI fixture.');
   await page.route('https://junction.example/**', async route => {
     const { pathname } = new URL(route.request().url());
@@ -385,20 +392,23 @@ test('warm-dark discovery, account tabs and optional guest entry at the project 
           description: 'Trade ideas.', online: 0, voice: 0, lastActivityAt: null, image: '/cities/pune.svg' },
       ] } });
     }
-    const asset = pathname.startsWith('/assets/') || pathname.startsWith('/cities/') || pathname === '/junction.svg'
+    const asset = pathname.startsWith('/assets/') || pathname.startsWith('/cities/') || pathname === '/headphones.webp' || pathname === '/junction.svg'
       ? resolve(output, '.' + pathname) : resolve(output, 'index.html');
     if (!asset.startsWith(output + sep) || pathname.startsWith('/api/')) return route.fulfill({ status: 404 });
     return route.fulfill({ body: await readFile(asset), contentType: mime[asset.split('.').at(-1)!] ?? 'application/octet-stream' });
   });
   await page.goto('https://junction.example/');
-  await expect(page.getByRole('heading', { name: 'Find your people.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Explore Rooms' })).toBeVisible();
+  const heroArt = page.locator('.hero-art');
+  await expect.poll(() => heroArt.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(540);
+  await expect(page.getByText('2 public rooms', { exact: true })).toBeVisible();
   const nav = page.getByRole('navigation', { name: 'Discovery navigation' });
   const mobileNav = test.info().project.name === 'mobile' ? 'link' : 'button';
   await expect(nav.getByRole(mobileNav, { name: 'Discover', exact: true })).toHaveCount(1);
   await expect(page.getByRole('link', { name: 'Messages', exact: true })).toHaveCount(1);
   await expect(nav.getByRole(mobileNav, { name: 'Friends', exact: true })).toHaveCount(1);
   if (mobileNav === 'link') {
-    for (const width of [360, 390, 430]) {
+    for (const width of [360, 375, 390, 414, 430]) {
       await page.setViewportSize({ width, height: 800 });
       await expect(nav.getByRole('link', { name: 'My Rooms', exact: true })).toBeInViewport();
       await expect(nav.getByRole('link', { name: 'Discover', exact: true })).toHaveAttribute('aria-current', 'page');
@@ -406,11 +416,13 @@ test('warm-dark discovery, account tabs and optional guest entry at the project 
     }
   }
   await expect(page.getByRole('button', { name: 'Shuffle Junction' })).toHaveCount(0);
-  await page.getByLabel('Filter by category').selectOption('Hangout');
+  await page.getByRole('group', { name: 'Filter by category' }).getByRole('button', { name: 'Hangout', exact: true }).click();
   await expect(page.locator('.junction-card')).toHaveCount(1);
-  await page.getByLabel('Filter by category').selectOption('');
-  await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(11, 15, 13)');
+  await page.getByRole('group', { name: 'Filter by category' }).getByRole('button', { name: 'All Rooms' }).click();
+  await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(252, 251, 255)');
   await expect(page.locator('.junction-card')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'Join Random' })).toHaveCSS('background-color', 'rgb(112, 41, 217)');
+  await page.screenshot({ path: test.info().outputPath('light-discover.png') });
   const art = page.locator('.junction-card img').first();
   await art.scrollIntoViewIfNeeded();
   await expect.poll(() => art.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
@@ -426,7 +438,8 @@ test('warm-dark discovery, account tabs and optional guest entry at the project 
   await expect(randomEntry.getByRole('link', { name: 'Log in or create an account' })).toHaveAttribute('href', '/account?next=%2Fjunction%2Fpune');
   await randomEntry.getByRole('button', { name: 'Close', exact: true }).click();
   if (test.info().project.name === 'desktop') {
-    for (const [width, columns] of [[1440, 4], [1024, 3], [768, 2], [430, 2], [390, 1], [360, 1], [320, 1]]) {
+    for (const [width, columns] of [[1920, 4], [1440, 4], [1280, 4], [1024, 3], [768, 2], [430, 2], [414, 1],
+      [390, 1], [375, 1], [360, 1], [320, 1]]) {
       await page.setViewportSize({ width, height: 720 });
       await expect.poll(() => page.locator('.card-grid').evaluate(grid => getComputedStyle(grid).gridTemplateColumns.split(' ').length)).toBe(columns);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -494,7 +507,7 @@ test('custom room preview and private inbox render and work at narrow widths', a
     if (pathname === '/api/v1/custom-rooms/mine') return route.fulfill({ json: [
       { slug: 'r-evening', name: 'Evening Chai', visibility: 'public', status: 'active', owner: true, online: 3, voice: 1, capacity: 20 },
     ] });
-    const asset = pathname.startsWith('/assets/') || pathname.startsWith('/cities/') || pathname === '/junction.svg'
+    const asset = pathname.startsWith('/assets/') || pathname.startsWith('/cities/') || pathname === '/headphones.webp' || pathname === '/junction.svg'
       ? resolve(output, '.' + pathname) : resolve(output, 'index.html');
     if (!asset.startsWith(output + sep) || pathname.startsWith('/api/') || pathname.startsWith('/socket.io/')) return route.fulfill({ status: 404 });
     return route.fulfill({ body: await readFile(asset), contentType: mime[asset.split('.').at(-1)!] ?? 'application/octet-stream' });
@@ -630,7 +643,7 @@ test('account settings save profile and appearance, gate alerts, and show recove
     if (path === '/api/v1/conversations') return route.fulfill({ json: [group, direct] });
     if (/^\/api\/v1\/junctions\/[^/]+\/messages$/.test(path)) return route.fulfill({ json: { messages: [], generation: 0, nextCursor: null } });
     if (path === '/api/v1/voice/config') return route.fulfill({ json: { mode: 'disabled', iceServers: [], timeoutMs: 8000, bitrate: 20_000 } });
-    const asset = path.startsWith('/assets/') || path.startsWith('/cities/') || path === '/junction.svg'
+    const asset = path.startsWith('/assets/') || path.startsWith('/cities/') || path === '/headphones.webp' || path === '/junction.svg'
       ? resolve(output, '.' + path) : resolve(output, 'index.html');
     if (!asset.startsWith(output + sep) || path.startsWith('/api/')) return route.fulfill({ status: 404 });
     return route.fulfill({ body: await readFile(asset), contentType: mime[asset.split('.').at(-1)!] });
@@ -682,13 +695,19 @@ test('account settings save profile and appearance, gate alerts, and show recove
     await expect(dialog.getByText('Photo removed.', { exact: true })).toBeVisible();
 
     await nav.getByRole('button', { name: 'Appearance' }).click();
-    for (const name of ['Light', 'Ocean', 'Waves']) await dialog.getByRole('button', { name, exact: true }).click();
+    await expect(dialog.getByRole('button', { name: 'Dark Purple', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    for (const name of ['Light Purple', 'Ocean', 'Waves']) await dialog.getByRole('button', { name, exact: true }).click();
     await dialog.getByRole('checkbox', { name: 'Seasonal decorations' }).check();
     await dialog.getByRole('button', { name: 'Save appearance' }).click();
-    await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(249, 247, 241)');
+    await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(252, 251, 255)');
     await expect(page.locator('html')).toHaveAttribute('data-accent', 'Ocean');
     await expect(page.locator('html')).toHaveAttribute('data-seasonal', 'true');
     expect(await page.locator('.hero').evaluate(node => getComputedStyle(node, '::after').content)).not.toBe('none');
+    await page.screenshot({ path: test.info().outputPath('light-appearance.png') });
+    await dialog.getByRole('button', { name: 'Dark Purple', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Save appearance' }).click();
+    await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(15, 13, 24)');
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('junction-appearance') ?? '{}').mode)).toBe('Dark');
 
     await nav.getByRole('button', { name: 'Notifications' }).click();
     await expect(page.locator('html')).not.toHaveAttribute('data-permission-requested', 'true');
@@ -755,7 +774,7 @@ test('a stale browser credential clears automatically and guest entry remains av
     }
     if (pathname === '/api/v1/junctions') return route.fulfill({ json: { rooms: [], online: 0 } });
     if (pathname === '/socket.io/' || pathname.startsWith('/api/')) return route.fulfill({ status: 404 });
-    const asset = pathname.startsWith('/assets/') || pathname.startsWith('/cities/') || pathname === '/junction.svg'
+    const asset = pathname.startsWith('/assets/') || pathname.startsWith('/cities/') || pathname === '/headphones.webp' || pathname === '/junction.svg'
       ? resolve(output, '.' + pathname) : resolve(output, 'index.html');
     return route.fulfill({ body: await readFile(asset), contentType: mime[asset.split('.').at(-1)!] });
   });

@@ -40,7 +40,7 @@ function App() {
     return () => viewport.removeEventListener('resize', update);
   }, []);
   const recovery = { recovering, recoveryError, retry };
-  return <><AccountPreferences/><Suspense fallback={<p className="empty" role="status">Loading Junction</p>}><Routes>
+  return <><AccountPreferences recovering={recovering}/><Suspense fallback={<p className="empty" role="status">Loading Junction</p>}><Routes>
     <Route path="/" element={<Discovery {...recovery}/>}/>
     <Route path="/junction/:slug" element={<RoomPage {...recovery}/>}/>
     <Route path="/messages/:id?" element={<MessagesPage {...recovery}/>}/>

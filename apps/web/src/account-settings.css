@@ -1,10 +1,10 @@
-input[type="checkbox"] { accent-color: var(--orange); }
+input[type="checkbox"] { accent-color: var(--accent); }
 
 [data-chat-background="Dots"] { --chat-pattern: radial-gradient(circle at 2px 2px, var(--accent-line) 1px, transparent 1.4px); --chat-pattern-size: 17px 17px; }
 [data-chat-background="Plain"] { --chat-pattern: none; --chat-pattern-size: auto; }
-[data-chat-background="Glow"] { --chat-pattern: radial-gradient(ellipse at 100% 0, var(--orange-muted), transparent 75%); --chat-pattern-size: auto; }
+[data-chat-background="Glow"] { --chat-pattern: radial-gradient(ellipse at 100% 0, var(--accent-soft), transparent 75%); --chat-pattern-size: auto; }
 [data-chat-background="Waves"] {
-  --chat-pattern: repeating-radial-gradient(ellipse at 50% -35%, transparent 0 15px, var(--orange-muted) 16px 17px, transparent 18px 28px);
+  --chat-pattern: repeating-radial-gradient(ellipse at 50% -35%, transparent 0 15px, var(--accent-soft) 16px 17px, transparent 18px 28px);
   --chat-pattern-size: 245px 85px;
 }
 .message-list, .settings-pattern { background-image: var(--chat-pattern, none); background-size: var(--chat-pattern-size, auto); }
@@ -16,10 +16,10 @@ input[type="checkbox"] { accent-color: var(--orange); }
   right: 9px;
   width: 73px;
   height: 44px;
-  background: radial-gradient(circle at 12% 78%, var(--orange) 0 1px, transparent 2px),
-    radial-gradient(circle at 73% 38%, var(--sage) 0 3px, transparent 4px),
-    radial-gradient(circle at 30% 26%, var(--orange) 0 2px, transparent 3px),
-    radial-gradient(circle at 92% 68%, var(--orange) 0 1px, transparent 2px);
+  background: radial-gradient(circle at 12% 78%, var(--accent) 0 1px, transparent 2px),
+    radial-gradient(circle at 73% 38%, var(--brand) 0 3px, transparent 4px),
+    radial-gradient(circle at 30% 26%, var(--accent) 0 2px, transparent 3px),
+    radial-gradient(circle at 92% 68%, var(--accent) 0 1px, transparent 2px);
   opacity: .45;
 }
 .room-header { position: relative; }
@@ -119,7 +119,7 @@ input[type="checkbox"] { accent-color: var(--orange); }
 .settings-layout nav { display: grid; align-content: start; gap: 6px; padding: 16px 12px; border-right: 1px solid var(--line); overflow: auto; }
 .settings-layout nav .button { justify-content: flex-start; background: transparent; border-color: transparent; }
 .settings-layout nav [aria-current="page"], .settings-options [aria-pressed="true"] {
-  color: var(--orange); border-color: var(--accent-line); background: var(--orange-muted);
+  color: var(--accent); border-color: var(--accent-line); background: var(--accent-soft);
 }
 .settings-content { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 18px clamp(11px, 3vw, 26px); }
 .settings-card {
@@ -148,11 +148,13 @@ input[type="checkbox"] { accent-color: var(--orange); }
 .settings-options { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .settings-avatars { margin: 0; }
 .settings-swatch { width: 16px; height: 16px; border-radius: 50%; background: var(--card-light, var(--accent-dark)); border: 1px solid var(--line); }
+.theme-swatch { width: 18px; height: 18px; border: 1px solid #7029d9; border-radius: 6px; background: #f3ecff; }
+.theme-swatch[data-preview="Dark"] { background: #272037; border-color: #a78bfa; }
 .settings-pattern { width: 25px; height: 18px; background-color: var(--secondary); border: 1px solid var(--line); border-radius: 4px; }
 .settings-card > .button, .settings-fields > .button { justify-self: start; }
 .settings-card .form-actions { align-items: center; margin: 0; }
-.settings-card .settings-status { color: var(--sage); }
-.settings-unsaved { color: var(--orange); }
+.settings-card .settings-status { color: var(--brand); }
+.settings-unsaved { color: var(--accent); }
 .settings-extra > *:not(summary) { margin-top: 8px; }
 .settings-confirm { position: sticky; top: 0; z-index: 1; border-color: var(--accent-line); }
 .settings-crop { width: 140px; height: auto; border: 1px solid var(--line); border-radius: 9px; }

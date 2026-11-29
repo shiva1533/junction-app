@@ -27,7 +27,7 @@ it('renders the active screen with separate playback and optional theater and ch
     id: 'screen', sharer: { peerId: 'media', guestId: 'remote', nickname: 'Remote Guest', avatar: 'moon', microphone: false, hand: false },
     video, audio, audioActive: true, local: false,
   }}/>);
-  expect(screen.getByText('Remote Guest')).toBeTruthy();
+  expect(screen.getByText('Remote Guest is sharing')).toBeTruthy();
   expect(makeStream).toHaveBeenCalledWith([video]);
   expect(makeStream).toHaveBeenCalledWith([audio]);
   expect(play).not.toHaveBeenCalled();

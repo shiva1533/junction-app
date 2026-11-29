@@ -70,7 +70,7 @@ export function useFriendNotice() {
   return enabled && unread;
 }
 
-export function AccountPreferences() {
+export function AccountPreferences({ recovering }: { recovering: boolean }) {
   const cache = useQueryClient();
   const session = identity(state => state.session);
   const token = session?.accessToken;
@@ -80,12 +80,19 @@ export function AccountPreferences() {
   const current = notices(state => state.current);
   const seen = useRef(new Set<string>());
   useEffect(() => {
+    if (recovering && !session) return;
     const root = document.documentElement;
     root.dataset.mode = appearance.mode;
     root.dataset.accent = appearance.accent;
     root.dataset.chatBackground = appearance.chatBackground;
     root.dataset.seasonal = String(appearance.seasonal);
-  }, [appearance]);
+    const chrome = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (chrome) chrome.content = appearance.mode === 'Dark' ? '#0f0d18' : '#fcfbff';
+    try {
+      if (session) localStorage.setItem('junction-appearance', JSON.stringify(appearance));
+      else localStorage.removeItem('junction-appearance');
+    } catch { /* Preferences still apply in this visit. */ }
+  }, [appearance, recovering, session]);
   useEffect(() => {
     if (!settings.sound) return;
     const begin = () => {

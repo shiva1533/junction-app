@@ -214,11 +214,11 @@ function ProfileSettings({ user, onDirty, save }: { user: OwnProfile; onDirty: D
   </>;
 }
 
-function Choices<T extends string>({ title, values, current, select, render }: {
-  title: string; values: readonly T[]; current: T; select: (value: T) => void; render?: (value: T) => ReactNode;
+function Choices<T extends string>({ title, values, current, select, render, label }: {
+  title: string; values: readonly T[]; current: T; select: (value: T) => void; render?: (value: T) => ReactNode; label?: (value: T) => string;
 }) {
   return <fieldset><legend>{title}</legend><div className="settings-options">{values.map(value =>
-    <Button type="button" key={value} aria-pressed={current === value} onClick={() => select(value)}>{render?.(value)}{value}</Button>)}</div></fieldset>;
+    <Button type="button" key={value} aria-pressed={current === value} onClick={() => select(value)}>{render?.(value)}{label?.(value) ?? value}</Button>)}</div></fieldset>;
 }
 
 function Appearance({ user, onDirty, save }: { user: OwnProfile; onDirty: Dirty; save: (user: OwnProfile) => void }) {
@@ -234,7 +234,9 @@ function Appearance({ user, onDirty, save }: { user: OwnProfile; onDirty: Dirty;
   }
   return <form className="settings-card" onSubmit={submit}>
     <h2>App appearance</h2><p>These choices follow this identity across Junction.</p>
-    <Choices<AppearanceSettings['mode']> title="Theme" values={['Dark', 'Light']} current={value.mode} select={next => draft.set('mode', next)}/>
+    <Choices<AppearanceSettings['mode']> title="Theme" values={['Light', 'Dark']} current={value.mode}
+      label={next => next + ' Purple'} render={next => <i className="theme-swatch" data-preview={next} aria-hidden="true"/>}
+      select={next => draft.set('mode', next)}/>
     <Choices title="Accent palette" values={accentPalettes} current={value.accent} select={next => draft.set('accent', next)}
       render={next => <i className="settings-swatch" data-accent={next}/>}/>
     <Choices title="Chat background" values={chatBackgrounds} current={value.chatBackground} select={next => draft.set('chatBackground', next)}
