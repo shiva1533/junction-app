@@ -1,26 +1,25 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate } from 'react-router';
-import { ChevronDown, Clock3, Compass, DoorOpen, MessageCircle, PanelLeftClose, PanelLeftOpen, Plus, Search, Shuffle, Users, X } from 'lucide-react';
+import { ChevronDown, Clock3, Compass, DoorOpen, MessageCircle, PanelLeftClose, PanelLeftOpen, Plus, Search, Shuffle, SlidersHorizontal, Users, X } from 'lucide-react';
 import type { Junction, OwnProfile } from '@junction/shared';
 import { applyOwnProfile, authorized, errorText, identity, logout, request } from './api';
 import { clearFriendNotice, openSettings } from './account-preferences';
 import { Avatar, Button, Dialog, Empty, Input, JunctionCard, Logo, Notice, ProfileDialog, Skeleton, Spinner } from './ui';
 import { ProfileCard } from './profile-card';
 import { NavigationCount, useMobileLayout, useNavigationCounts } from './mobile-navigation';
-import { discoveryRooms, type DiscoverySort, type DiscoveryView } from './discovery-ranking';
+import { discoveryRooms, type DiscoverySort } from './discovery-ranking';
 
 import { catalogKey, loadCatalog } from './junction-explorer';
 
 type Destination = 'friends' | 'rooms' | 'create' | 'favorites';
 type GuestAction = Destination | { favorite: Junction };
-const views = ['All', 'Trending', 'Recently Active', 'Favorites'] as const;
 const pageSize = 12;
 const FriendsDialog = lazy(() => import('./social').then(module => ({ default: module.FriendsDialog })));
 const CreateRoomDialog = lazy(() => import('./custom-rooms').then(module => ({ default: module.CreateRoomDialog })));
 const MyRooms = lazy(() => import('./custom-rooms').then(module => ({ default: module.MyRooms })));
 
-export function AccountMenu({ guest, fail }: { guest: OwnProfile; fail: (message: string) => void }) {
+export function AccountMenu({ guest, fail, favorites }: { guest: OwnProfile; fail: (message: string) => void; favorites?: () => void }) {
   const menu = useRef<HTMLDetailsElement>(null);
   const trigger = useRef<HTMLElement>(null);
   const [modal, setModal] = useState<'profile' | 'logout' | null>(null);
@@ -46,6 +45,7 @@ export function AccountMenu({ guest, fail }: { guest: OwnProfile; fail: (message
       <strong>{guest.nickname}</strong>
       <small>{guest.username ? '@' + guest.username : 'Guest identity'}</small>
       <Button onClick={() => { close(); setModal('profile'); }}>My Profile</Button>
+      {favorites && <Button onClick={() => { close(); favorites(); }}>Favorites</Button>}
       {(['Account Settings', 'Appearance', 'Notifications', 'Account Recovery'] as const).map(label =>
         <Button key={label} onClick={() => {
           close();
@@ -80,10 +80,10 @@ export function Discovery({ recovering, recoveryError, retry }: { recovering: bo
   const guest = identity(state => state.session?.guest);
   const [search, setSearch] = useState('');
   const [keyword, setKeyword] = useState('');
-  const [category, setCategory] = useState('');
-  const [view, setView] = useState<DiscoveryView>('All');
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [sort, setSort] = useState<DiscoverySort>('Most Active');
   const [limit, setLimit] = useState(pageSize);
+  const [details, setDetails] = useState<string>();
   const [dialog, setDialog] = useState<Junction | null>(null);
   const [overlay, setOverlay] = useState<Destination | null>(null);
   const [gate, setGate] = useState<GuestAction | null>(null);
@@ -98,14 +98,12 @@ export function Discovery({ recovering, recoveryError, retry }: { recovering: bo
   const { pending, unread } = useNavigationCounts(true);
   const all = result.data?.rooms ?? [];
   const favorites = guest ? pendingFavorites ?? guest.favoriteRooms ?? [] : [];
-  const activeView = !guest && view === 'Favorites' ? 'All' : view;
-  const categories = [...new Set(all.map(room => room.category))].filter(value => value !== 'City').sort();
-  const cityOnly = category === 'City';
-  const rooms = discoveryRooms(cityOnly ? all.filter(room => !room.kind || room.category === 'City') : all,
-    { search: keyword, category: cityOnly ? '' : category, view: activeView, sort, favorites });
+  const showingFavorites = !!guest && favoritesOnly;
+  const rooms = discoveryRooms(all, { search: keyword, category: '', view: showingFavorites ? 'Favorites' : 'All', sort, favorites });
+  const selectedRoom = all.find(room => room.slug === details);
   const recent = (guest?.recentRooms ?? []).flatMap(slug => {
     const room = all.find(entry => entry.slug === slug);
-    return room && (!category || room.category === category || cityOnly && !room.kind) ? [room] : [];
+    return room ? [room] : [];
   }).slice(0, 4);
   const loadingSearch = search !== keyword;
   const unavailable = recovering || !!recoveryError;
@@ -117,11 +115,10 @@ export function Discovery({ recovering, recoveryError, retry }: { recovering: bo
     return () => window.clearTimeout(timer);
   }, [search]);
 
-  function selectView(next: DiscoveryView, jump = false) {
-    setView(next);
-    setSort(next === 'Recently Active' ? 'Recently Active' : 'Most Active');
+  function showFavorites(only: boolean) {
+    setFavoritesOnly(only);
     setLimit(pageSize);
-    if (jump) scroll();
+    if (only) scroll();
   }
   const sectionTools = guest && primarySection;
   function closePrimary() {
@@ -135,7 +132,7 @@ export function Discovery({ recovering, recoveryError, retry }: { recovering: bo
 
   function go(destination: Destination, knownGuest = !!guest) {
     if (!knownGuest) { setGate(destination); return; }
-    if (destination === 'favorites') { selectView('Favorites', true); return; }
+    if (destination === 'favorites') { showFavorites(true); return; }
     if (destination === 'friends') clearFriendNotice();
     setOverlay(destination);
   }
@@ -166,9 +163,9 @@ export function Discovery({ recovering, recoveryError, retry }: { recovering: bo
   }
   return <div className="discovery-shell discover-layout" data-nav-collapsed={collapsed}>
     <aside className="discovery-sidebar glass-sidebar glass-navigation">
-      <Link className="discover-side-logo" to="/" aria-label="Junction home" onClick={() => { setSearch(''); setKeyword(''); setCategory(''); selectView('All'); window.scrollTo(0, 0); }}><Logo/></Link>
+      <Link className="discover-side-logo" to="/" aria-label="Junction home" onClick={() => { setSearch(''); setKeyword(''); setSort('Most Active'); showFavorites(false); window.scrollTo(0, 0); }}><Logo/></Link>
       <nav id="discovery-navigation" aria-label="Discovery navigation">
-        <Button aria-label="Discover" title="Discover" aria-current={primarySection ? undefined : "page"} onClick={() => { closePrimaryIfOpen(); setSearch(''); setKeyword(''); setCategory(''); selectView('All', true); }}>
+        <Button aria-label="Discover" title="Discover" aria-current={primarySection ? undefined : "page"} onClick={() => { closePrimaryIfOpen(); setSearch(''); setKeyword(''); setSort('Most Active'); showFavorites(false); scroll(); }}>
           <Compass size={19}/><span>Discover</span></Button>
         <Link className="button" to="/messages" aria-label="Messages" title="Messages"><MessageCircle size={19}/><span>Messages</span>
           <NavigationCount count={unread} description="unread conversations"/></Link>
@@ -184,9 +181,9 @@ export function Discovery({ recovering, recoveryError, retry }: { recovering: bo
       <header className="site-header"><div className="header-inner">
         <Link to="/" aria-label="Junction home"><Logo/></Link>
         <div className="header-actions">
-          {result.data && <span className="online-total"><i className={result.data.online ? 'live-dot' : 'idle-dot'} aria-hidden="true"/>
+          {typeof result.data?.online === 'number' && <span className="online-total"><i className={result.data.online ? 'live-dot' : 'idle-dot'} aria-hidden="true"/>
             {result.data.online} online</span>}
-          {guest ? <AccountMenu guest={guest} fail={setFailure}/> : <Link className="button" to="/account">Log in</Link>}
+          {guest ? <AccountMenu guest={guest} fail={setFailure} favorites={primarySection ? undefined : () => go('favorites')}/> : <Link className="button" to="/account">Log in</Link>}
         </div>
       </div></header>
       <main className="discovery">
@@ -198,7 +195,7 @@ export function Discovery({ recovering, recoveryError, retry }: { recovering: bo
         </Suspense> : <>
         <section className="hero">
           <div className="hero-content">
-            <h1>Explore Rooms</h1>
+            <h1><span>Explore</span> Rooms.</h1>
             <p>Join a room to talk, chat, or vibe together. No sign-up needed.</p>
             <div className="discover-directory-actions">
               <Button className="primary" disabled={random || unavailable} onClick={() => void joinRandom()}><Shuffle size={17}/>{random ? 'Finding a Junction…' : 'Join Random'}</Button>
@@ -224,38 +221,34 @@ export function Discovery({ recovering, recoveryError, retry }: { recovering: bo
           <div className="discover-toolbar">
             <form role="search" className="search" onSubmit={event => { event.preventDefault(); setKeyword(search); setLimit(pageSize); }}>
               <Search size={17} aria-hidden="true"/><Input type="search" maxLength={100} value={search}
-                onChange={event => setSearch(event.target.value)} placeholder="Search rooms or cities" aria-label="Search Junctions"
+                onChange={event => setSearch(event.target.value)} placeholder="Search rooms or cities…" aria-label="Search Junctions"
                 onKeyDown={event => { if (event.key === 'Escape') setSearch(''); }}/>
             </form>
-            {activeView !== 'Trending' && <label><span className="sr-only">Sort Junctions</span><select value={sort}
-              onChange={event => { setSort(event.target.value as DiscoverySort); setLimit(pageSize); }}>
-              <option>Most Active</option><option>Most Voice Participants</option><option>Recently Active</option>
-              {all.some(room => room.createdAt) && <option>Recently Created</option>}
-            </select></label>}
+            <div className="discover-sort">
+              <SlidersHorizontal size={19} aria-hidden="true"/>
+              <select aria-label="Sort Junctions" title={'Sort Junctions · ' + sort} value={sort}
+                onChange={event => { setSort(event.target.value as DiscoverySort); setLimit(pageSize); }}>
+                <option>Most Active</option><option>Most Voice Participants</option><option>Recently Active</option>
+                {all.some(room => room.createdAt) && <option>Recently Created</option>}
+              </select>
+            </div>
           </div>
-          <div className="discover-categories" role="group" aria-label="Filter by category">
-            {['', 'City', ...categories].map(value => <Button key={value} aria-pressed={value === category}
-              onClick={() => { setCategory(value); setLimit(pageSize); }}>{value || 'All Rooms'}</Button>)}
-          </div>
-          <div className="discover-views">
-            <div className="tabs" role="group" aria-label="Discovery views">{views.map(label =>
-              <Button className={label === activeView ? 'selected' : ''} aria-pressed={label === activeView} key={label}
-                disabled={label === 'Favorites' && unavailable} onClick={() => label === 'Favorites' ? go('favorites') : selectView(label)}>{label}</Button>)}</div>
-          <p className="discover-result" role="status">{loadingSearch ? 'Searching Junctions…' :
-            result.data && (keyword.trim() || category || activeView !== 'All') ?
-              rooms.length + (rooms.length === 1 ? ' Junction' : ' Junctions') : ''}</p>
-          </div>
+          {showingFavorites && <div className="discover-saved">
+            <strong>Favorites</strong><Button onClick={() => showFavorites(false)}>Clear favorites filter</Button>
+          </div>}
+          <p className="sr-only" role="status">{loadingSearch ? 'Searching Junctions…' :
+            keyword.trim() && result.data ? rooms.length + (rooms.length === 1 ? ' Junction' : ' Junctions') : ''}</p>
           {result.isPending && <Skeleton/>}
           {result.isError && <Notice text={errorText(result.error)} retry={() => void result.refetch()}/>}
           {!result.isPending && !result.isError && (!rooms.length
             ? <Empty>{keyword.trim() ? 'No Junctions match your search.' :
-              activeView === 'Favorites' ? 'Save a Junction with the star on its card.' : 'No Junctions match these filters.'}</Empty>
+              showingFavorites ? 'Save a Junction with the star on its card.' : 'No public Junctions are available yet.'}</Empty>
             : <div className="card-grid">{rooms.slice(0, limit).map(room => <JunctionCard key={room.slug} room={room}
-              disabled={unavailable} join={() => join(room)} favorite={favorites.includes(room.slug)}
+              disabled={unavailable} join={() => join(room)} details={() => setDetails(room.slug)} favorite={favorites.includes(room.slug)}
               onFavorite={unavailable || pendingFavorites ? undefined : () => void favorite(room)}/>)}</div>)}
           {rooms.length > limit && <Button className="discover-more" onClick={() => setLimit(value => value + pageSize)}>Show more Junctions</Button>}
         </section>
-        {!keyword.trim() && activeView === 'All' && !!recent.length && <section className="discover-recent" aria-labelledby="recent-heading">
+        {!keyword.trim() && !showingFavorites && !!recent.length && <section className="discover-recent" aria-labelledby="recent-heading">
           <h2 id="recent-heading"><Clock3 size={19}/> Recent visits</h2><ul>{recent.map(room => <li key={room.slug}>
             <Link className="button" to={'/junction/' + room.slug}>{room.name}</Link></li>)}</ul>
         </section>}
@@ -269,11 +262,19 @@ export function Discovery({ recovering, recoveryError, retry }: { recovering: bo
     {overlay === 'rooms' && guest && <MyRooms close={() => setOverlay(null)}/>}
     {overlay === 'create' && guest && <CreateRoomDialog close={() => setOverlay(null)} created={id => {
       setOverlay(null);
-      void cache.invalidateQueries({ queryKey: ['discovery'] });
+      void cache.invalidateQueries({ queryKey: catalogKey });
       void cache.invalidateQueries({ queryKey: ['my-rooms'] });
       void navigate('/junction/' + id);
     }}/>}
     </Suspense>
+    {selectedRoom && <Dialog title={selectedRoom.name} close={() => setDetails(undefined)}>
+      <p className="room-info-meta">{selectedRoom.city} · {selectedRoom.category}</p>
+      <p>{selectedRoom.description}</p>
+      <div className="form-actions"><Button className="primary" disabled={unavailable || selectedRoom.full} onClick={() => {
+        setDetails(undefined);
+        join(selectedRoom);
+      }}>{selectedRoom.full ? 'Room full' : 'Join'}</Button></div>
+    </Dialog>}
     {gate && <ProfileDialog accountNext="/" close={() => setGate(null)} complete={() => {
       setGate(null);
       if (typeof gate === 'string') go(gate, true);

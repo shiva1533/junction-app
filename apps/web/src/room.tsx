@@ -1,7 +1,7 @@
-import { Component, Fragment, Suspense, lazy, useEffect, useRef, useState, type ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Link, useNavigate, useNavigationType, useParams } from 'react-router';
-import { Compass, Ellipsis, Info, LogOut, Menu, MessageCircle, Reply, Send, Shuffle, Users, X } from 'lucide-react';
+import { Component, Fragment, Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, matchPath, useLocation, useNavigate, useNavigationType } from 'react-router';
+import { ChevronLeft, Compass, Ellipsis, Info, LogOut, Menu, MessageCircle, Reply, Send, Shuffle, Users, X } from 'lucide-react';
 import { emojis, sendInput, type Guest, type Junction, type Message } from '@junction/shared';
 import { authorized, errorText, identity, request } from './api';
 import { useChat } from './chat';
@@ -11,8 +11,9 @@ import { ManageRoom } from './custom-rooms';
 import { JunctionExplorer, catalogKey, loadCatalog } from './junction-explorer';
 import { RoomMessageAlerts } from './room-message-alerts';
 import { useSettingsOpen } from './account-preferences';
-import { forgetExit, queueRoomLeave, rememberExit, wasExited } from './room-exits';
+import { forgetExit, queueRoomLeave, rememberExit, trackRoomLeave, wasExited } from './room-exits';
 import { Avatar, Button, Dialog, Disclosure, Input, Logo, Notice, ProfileDialog, Spinner, Toast } from './ui';
+import { junctionArtwork } from './junction-artwork';
 
 const RoomVoice = lazy(() => import('./room-voice'));
 const ConversationOverlay = lazy(() => import('./messages').then(module => ({ default: module.ConversationOverlay })));
@@ -200,11 +201,73 @@ export function ChatPanel({ chat, roomId, peerRead, groupChat = false, onRead, c
     </form>
   </section>;
 }
-export function RoomPage({ recovering, recoveryError, retry }: { recovering: boolean; recoveryError: string; retry: () => void }) {
-  const { slug = '' } = useParams();
-  return <RoomContent key={slug} roomId={slug} recovering={recovering} recoveryError={recoveryError} retry={retry}/>;
+type Recovery = { recovering: boolean; recoveryError: string; retry: () => void };
+type RoomVisit = { roomId: string; pathname: string; search: string; hash: string; fromHistory: boolean };
+type HeldRoom = { visit: RoomVisit; guestId: string };
+
+export function RoomSessionHost(recovery: Recovery) {
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const navigate = useNavigate();
+  const cache = useQueryClient();
+  const refreshCatalog = useCallback(() => { void cache.invalidateQueries({ queryKey: catalogKey }); }, [cache]);
+  const guestId = identity(state => state.session?.guest.guestId);
+  const roomId = matchPath('/junction/:slug', location.pathname)?.params.slug;
+  const visit: RoomVisit | undefined = roomId ? { roomId, pathname: location.pathname, search: location.search,
+    hash: location.hash, fromHistory: navigationType === 'POP' } : undefined;
+  const [held, setHeld] = useState<HeldRoom>();
+  const [publishing, setPublishing] = useState(false);
+  const [confirmed, setConfirmed] = useState('');
+  const current = held?.guestId === guestId ? held : undefined;
+  useEffect(() => {
+    if (held && !current) {
+      setHeld(undefined);
+      setPublishing(false);
+    }
+  }, [held, current]);
+  const switching = !!current && !!visit && current.visit.roomId !== visit.roomId;
+  const needsConfirmation = switching && publishing && confirmed !== location.key;
+
+  function release(id: string) {
+    setHeld(previous => previous?.visit.roomId === id ? undefined : previous);
+    if (current?.visit.roomId === id) setPublishing(false);
+    refreshCatalog();
+  }
+
+  async function admit(next: RoomVisit, owner: string) {
+    if (current && current.visit.roomId !== next.roomId) {
+      const previousId = current.visit.roomId;
+      release(previousId);
+      rememberExit(owner, previousId);
+      await trackRoomLeave(owner, previousId, () => authorized('/junctions/' + previousId + '/leave', 'POST')).catch(() => {});
+      refreshCatalog();
+    }
+  }
+
+  // Preserve the admitted room's React key while it is minimized. A second view
+  // can request admission, but it opens its socket only after the old room closes.
+  const visits = current ? [current.visit, ...(switching && !needsConfirmation && visit ? [visit] : [])] : visit ? [visit] : [];
+  return <>
+    {visits.map(item => <RoomContent key={item.roomId + ':' + (guestId ?? '')} {...recovery} visit={item}
+      visible={item.roomId === roomId} onVoiceChanged={refreshCatalog}
+      miniAboveDock={location.pathname === '/' || location.pathname === '/messages'} onRelease={() => release(item.roomId)}
+      onPublishing={item.roomId === current?.visit.roomId ? setPublishing : undefined}
+      onBeforeJoin={admit} onJoined={(joinedVisit, owner) => setHeld({ visit: { ...joinedVisit, hash: '' }, guestId: owner })}/>)}
+    {needsConfirmation && current && <Dialog title="Switch Junction?" close={() => void navigate(current.visit.pathname, { replace: true })}>
+      <p>Switching Junctions will end your current microphone or screen share.</p>
+      <div className="form-actions">
+        <Button onClick={() => void navigate(current.visit.pathname, { replace: true })}>Stay here</Button>
+        <Button className="primary" onClick={() => setConfirmed(location.key)}>Switch Junction</Button>
+      </div>
+    </Dialog>}
+  </>;
 }
-function RoomContent({ roomId, recovering, recoveryError, retry }: { roomId: string; recovering: boolean; recoveryError: string; retry: () => void }) {
+
+function RoomContent({ visit, visible, recovering, recoveryError, retry, miniAboveDock, onJoined, onRelease, onVoiceChanged, onPublishing, onBeforeJoin }:
+  Recovery & { visit: RoomVisit; visible: boolean; miniAboveDock: boolean; onVoiceChanged: () => void; onJoined: (visit: RoomVisit, guestId: string) => void;
+    onRelease: () => void; onPublishing?: (publishing: boolean) => void;
+    onBeforeJoin: (visit: RoomVisit, guestId: string) => Promise<void> }) {
+  const { roomId } = visit;
   const navigate = useNavigate();
   const guest = identity(state => state.session?.guest);
   const guestId = guest?.guestId;
@@ -212,18 +275,17 @@ function RoomContent({ roomId, recovering, recoveryError, retry }: { roomId: str
   const [joinError, setJoinError] = useState('');
   const [attempt, retryJoin] = useState(0);
   const [leaving, setLeaving] = useState(false);
-  const navigationType = useNavigationType();
   const [reenter, setReenter] = useState(false);
   const [exitTarget, setExitTarget] = useState<string>();
   const exitLock = useRef(false);
   const joinedIdentity = useRef<string | undefined>(undefined);
-  const exited = navigationType === 'POP' && !reenter && !!guestId && wasExited(guestId, roomId);
+  const exited = visit.fromHistory && !reenter && !!guestId && wasExited(guestId, roomId);
   const [toast, setToast] = useState('');
   const [city, setCity] = useState('');
   const [category, setCategory] = useState('');
   const [social, setSocial] = useState<'friends' | Guest | null>(null);
   const [moderationOpen, setModerationOpen] = useState(false);
-  const [manage, setManage] = useState(() => new URLSearchParams(location.search).has('manage'));
+  const [manage, setManage] = useState(() => new URLSearchParams(visit.search).has('manage'));
   const [shuffling, setShuffling] = useState(false);
   const [exploring, setExploring] = useState(false);
   const explorerTrigger = useRef<HTMLElement | null>(null);
@@ -235,11 +297,11 @@ function RoomContent({ roomId, recovering, recoveryError, retry }: { roomId: str
   const settingsOpen = useSettingsOpen();
   const switchLock = useRef(false);
   const mounted = useRef(true);
+  const visibleRef = useRef(visible);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      if (joinedIdentity.current && !exitLock.current) rememberExit(joinedIdentity.current, roomId);
     };
   }, [roomId]);
   const [password, setPassword] = useState('');
@@ -283,7 +345,11 @@ function RoomContent({ roomId, recovering, recoveryError, retry }: { roomId: str
       chatToggle.current?.focus();
     }
   }
-  const [invite] = useState(() => new URLSearchParams(location.hash.slice(1)).get('invite') ?? undefined);
+  const currentLocation = useLocation();
+  useEffect(() => {
+    if (visible && new URLSearchParams(currentLocation.search).has('manage')) setManage(true);
+  }, [visible, currentLocation.key, currentLocation.search]);
+  const [invite] = useState(() => new URLSearchParams(visit.hash.slice(1)).get('invite') ?? undefined);
   const custom = roomId.startsWith('r-');
   const moderation = useQuery({ queryKey: ['moderation-access', guestId], enabled: !!guestId,
     queryFn: () => authorized<{ allowed: boolean }>('/moderation/access'), retry: false });
@@ -292,6 +358,7 @@ function RoomContent({ roomId, recovering, recoveryError, retry }: { roomId: str
   const discovery = useQuery({ queryKey: catalogKey, queryFn: loadCatalog, staleTime: 15_000, retry: false });
   const chat = useChat(roomId, joined && !!guestId && !leaving);
   const canJoin = custom || room.isSuccess;
+  useEffect(() => { if (chat.removed && !visible) onRelease(); }, [chat.removed, visible, onRelease]);
   useEffect(() => {
     if (!guestId || !canJoin || exited || exitLock.current) return;
     let disposed = false;
@@ -300,18 +367,20 @@ function RoomContent({ roomId, recovering, recoveryError, retry }: { roomId: str
     if (admitted) switchedAdmission = undefined;
     const admission = admitted ? Promise.resolve() :
       authorized('/junctions/' + roomId + '/join', 'POST', custom ? { password: password || undefined, invite } : {});
-    void admission.then(() => {
+    void admission.then(async () => {
+      if (!disposed && !exitLock.current) await onBeforeJoin(visit, guestId);
       if (!disposed && !exitLock.current) {
         joinedIdentity.current = guestId;
         forgetExit(guestId, roomId);
         setPasswordRequired(false);
         if (custom) void room.refetch();
-        if (invite) history.replaceState(history.state, '', location.pathname + location.search);
+        if (invite && window.location.pathname === visit.pathname) history.replaceState(history.state, '', visit.pathname + visit.search);
         const session = identity.getState().session;
         if (session?.guest.guestId === guestId) identity.setState({ session: { ...session, guest: { ...session.guest,
           recentRooms: [roomId, ...(session.guest.recentRooms ?? []).filter(value => value !== roomId)].slice(0, 8),
         } } });
         setJoined(true);
+        onJoined(visit, guestId);
       } else if (identity.getState().session?.guest.guestId === guestId) {
         queueRoomLeave(guestId, roomId);
       }
@@ -324,6 +393,24 @@ function RoomContent({ roomId, recovering, recoveryError, retry }: { roomId: str
     return () => { disposed = true; setJoined(false); };
   }, [guestId, roomId, canJoin, attempt, exited]);
 
+  useLayoutEffect(() => {
+    visibleRef.current = visible;
+    if (!visible) {
+      setExploring(false);
+      setRoomInfoOpen(false);
+      setInviteOpen(false);
+      setManage(false);
+      setSocial(null);
+      setModerationOpen(false);
+      setReadingConversation(undefined);
+      setExitTarget(undefined);
+      setSwitchTarget(undefined);
+      setNavOpen(false);
+    }
+  }, [visible]);
+
+  useEffect(() => { onPublishing?.(publishing); }, [publishing, onPublishing]);
+
   async function leave(destination = '/') {
     if (exitLock.current) return false;
     exitLock.current = true;
@@ -331,12 +418,13 @@ function RoomContent({ roomId, recovering, recoveryError, retry }: { roomId: str
     setJoined(false);
     if (guestId) rememberExit(guestId, roomId);
     try {
-      if (joinedIdentity.current) await authorized('/junctions/' + roomId + '/leave', 'POST');
-      if (mounted.current) void navigate(destination, { replace: true });
+      if (joinedIdentity.current && guestId) {
+        await trackRoomLeave(guestId, roomId, () => authorized('/junctions/' + roomId + '/leave', 'POST'));
+      }
+      if (mounted.current) { onRelease(); void navigate(destination, { replace: true }); }
       return true;
     } catch {
-      if (guestId) queueRoomLeave(guestId, roomId);
-      if (mounted.current) void navigate('/', { replace: true, state: { exitNotice: true } });
+      if (mounted.current) { onRelease(); void navigate('/', { replace: true, state: { exitNotice: true } }); }
       return false;
     }
   }
@@ -355,14 +443,14 @@ function RoomContent({ roomId, recovering, recoveryError, retry }: { roomId: str
     const endpoint = '/junctions/' + next.slug;
     try {
       await authorized(endpoint + '/join', 'POST', destinationPassword ? { password: destinationPassword } : {});
-      if (!mounted.current) {
-        void authorized(endpoint + '/leave', 'POST').catch(() => queueRoomLeave(guestId, next.slug));
+      if (!mounted.current || !visibleRef.current) {
+        void trackRoomLeave(guestId, next.slug, () => authorized(endpoint + '/leave', 'POST')).catch(() => {});
         return;
       }
       switchedAdmission = { roomId: next.slug, guestId };
       if (!await leave('/junction/' + next.slug)) {
         switchedAdmission = undefined;
-        void authorized(endpoint + '/leave', 'POST').catch(() => queueRoomLeave(guestId, next.slug));
+        void trackRoomLeave(guestId, next.slug, () => authorized(endpoint + '/leave', 'POST')).catch(() => {});
         setSwitchError('Could not leave the current Junction. Try switching again.');
       }
     } catch (failure) {
@@ -389,12 +477,12 @@ function RoomContent({ roomId, recovering, recoveryError, retry }: { roomId: str
 
   const publicRooms = discovery.data?.rooms.filter(entry => entry.visibility !== 'private' && entry.kind !== 'direct' && entry.kind !== 'group') ?? [];
   const roomSearch = city.trim().toLowerCase();
-  return <main ref={shell} className="room-shell" data-nav-open={navOpen} data-chat-open={chatOpen} data-tablet-chat-hidden={tabletChatHidden}>
+  return <div hidden={!visible} className="room-session-view"><main ref={shell} className="room-shell" data-nav-open={navOpen} data-chat-open={chatOpen} data-tablet-chat-hidden={tabletChatHidden}>
     <aside id="room-navigation" className="room-nav glass-sidebar" aria-label="Junction navigation">
-      <Link to="/" aria-label="Junction home" onClick={event => { event.preventDefault(); requestExit(); }}><Logo/></Link>
+      <Link to="/" aria-label="Junction home"><Logo/></Link>
       <nav aria-label="Room navigation">
-        <Button onClick={() => requestExit()} disabled={leaving}><Compass size={17}/> Discover</Button>
-        <Button onClick={() => requestExit('/messages')} disabled={leaving}><MessageCircle size={17}/> Messages</Button>
+        <Link className="button" to="/"><Compass size={17}/> Discover</Link>
+        <Link className="button" to="/messages"><MessageCircle size={17}/> Messages</Link>
       </nav>
       <Input value={city} onChange={event => setCity(event.target.value)} placeholder="Find a room or city" aria-label="Find a room or city"/>
       <select aria-label="Room category" value={category} onChange={event => setCategory(event.target.value)}>
@@ -411,6 +499,7 @@ function RoomContent({ roomId, recovering, recoveryError, retry }: { roomId: str
       <header className="room-header">
         <Button className="room-nav-toggle" aria-label="Toggle Junction navigation" aria-expanded={navOpen} aria-controls="room-navigation"
           onClick={() => setNavOpen(open => !open)}><Menu size={19}/></Button>
+        <Link className="button room-icon-button room-minimize" to="/" aria-label="Back to Discover" title="Back to Discover"><ChevronLeft size={19}/></Link>
         <div className="room-heading"><h1 tabIndex={-1}>{room.data?.name ?? 'Junction'}</h1>
           <div className="room-heading-meta">{room.data && <span>{room.data.city}{room.data.kind === 'custom' && ' · ' + room.data.category}</span>}
             <div className="room-voice-status" ref={setStatusTarget}/></div>
@@ -429,7 +518,7 @@ function RoomContent({ roomId, recovering, recoveryError, retry }: { roomId: str
             {moderation.data?.allowed && <Button onClick={() => setModerationOpen(true)}>Moderation</Button>}
             {room.data?.canModerate && joined && <Button onClick={() => setManage(true)}>Manage room</Button>}
           </Disclosure>}
-          {guest && <AccountMenu guest={guest} fail={setToast}/>}
+          {visible && guest && <AccountMenu guest={guest} fail={setToast}/>}
           <Button className="leave-room room-icon-button" aria-label={leaving ? 'Leaving Junction' : 'Leave Junction'} title="Leave Junction"
             onClick={() => requestExit()} disabled={leaving}><LogOut size={18}/></Button>
         </div>
@@ -458,6 +547,7 @@ function RoomContent({ roomId, recovering, recoveryError, retry }: { roomId: str
           <VoiceBoundary><Suspense fallback={<Spinner label="Loading voice controls"/>}>
             <RoomVoice roomId={roomId} socket={leaving ? null : chat.voiceSocket} guest={guest} openProfile={setSocial}
               toolbarTarget={toolbarTarget} statusTarget={statusTarget} matchTarget={matchTarget} onPublishing={setPublishing}
+              minimized={!visible} roomName={room.data?.name ?? 'Junction'} miniAboveDock={miniAboveDock} onVoiceChanged={onVoiceChanged}
               aloneAction={room.data && room.data.visibility !== 'private' && <Button onClick={() => setInviteOpen(true)}>Invite someone</Button>}/>
           </Suspense></VoiceBoundary>
         </>}
@@ -476,7 +566,7 @@ function RoomContent({ roomId, recovering, recoveryError, retry }: { roomId: str
     }}>
       <ChatPanel chat={chat} roomId={roomId} closeChat={closeChat}/>
     </aside>}
-    {joined && !leaving && guest && <RoomMessageAlerts roomId={roomId} guestId={guest.guestId} reading={readingConversation}
+    {visible && joined && !leaving && guest && <RoomMessageAlerts roomId={roomId} guestId={guest.guestId} reading={readingConversation}
       suppressed={!!settingsOpen || !!guest.notifications?.doNotDisturb} previews={guest.notifications?.messagePreviews !== false}
       open={setReadingConversation}/>}
     {joined && !leaving && guest && readingConversation && <Suspense fallback={<Spinner label="Loading conversation"/>}>
@@ -507,7 +597,7 @@ function RoomContent({ roomId, recovering, recoveryError, retry }: { roomId: str
       <label>Room link <Input readOnly value={new URL('/junction/' + roomId, location.origin).href} onFocus={event => event.currentTarget.select()}/></label>
     </Dialog>}
     {roomInfoOpen && room.data && <Dialog title="Room information" close={() => setRoomInfoOpen(false)}>
-      {room.data.kind === 'custom' && <img className="room-cover" src={room.data.image} alt=""/>}
+      {room.data.kind === 'custom' && <img className="room-cover" src={junctionArtwork(room.data.image)} alt=""/>}
       <h3 className="room-info-name">{room.data.name}</h3>
       <p className="room-info-meta">{room.data.city} · {room.data.category}
         {room.data.kind === 'custom' && ` · ${room.data.language} · ${room.data.capacity} seats · ${room.data.visibility === 'private' ? 'Invite only' : 'Public'}`}</p>
@@ -521,11 +611,11 @@ function RoomContent({ roomId, recovering, recoveryError, retry }: { roomId: str
       </div>
     </Dialog>}
     {moderationOpen && moderation.data?.allowed && <ModerationDialog roomId={roomId} close={() => setModerationOpen(false)}/>}
-    {manage && room.data && guestId && <ManageRoom room={room.data} people={chat.participants} own={guestId} close={() => setManage(false)} closed={() => void navigate('/')}/>}
+    {manage && room.data && guestId && <ManageRoom room={room.data} people={chat.participants} own={guestId} close={() => setManage(false)} closed={() => { onRelease(); void navigate('/'); }}/>}
     {guestId && social === 'friends' && <FriendsDialog close={() => setSocial(null)}/>}
     {guestId && social && social !== 'friends' && <GuestSocialDialog key={social.guestId} guest={social} roomId={roomId} close={() => setSocial(null)}/>}
     {toast && <Toast text={toast} close={() => setToast('')}/>}
-  </main>;
+  </main></div>;
 }
 function ParticipantList({ guests, own, open }: { guests: Guest[]; own?: string; open: (guest: Guest) => void }) {
   return <ul className="participant-list">{guests.map(guest => <li key={guest.guestId}>

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Link } from 'react-router';
 import { createPortal } from 'react-dom';
 import { Hand, Headphones, Mic, MicOff, MonitorUp, PhoneOff, Settings2, Volume2, VolumeX } from 'lucide-react';
 import type { Guest, IceSettings, MatchState, VoiceSnapshot } from '@junction/shared';
@@ -9,16 +10,21 @@ import { VoiceMesh, type MeshState } from './webrtc';
 import { ScreenStage } from './screen-stage';
 import type { ScreenQuality } from './screen-capture';
 import { ReactionGlyph, ReactionPicker, useVoiceReactions } from './voice-reactions';
+import { junctionVoice } from './voice-session-state';
 
 type AudioOutputPicker = MediaDevices & { selectAudioOutput?: () => Promise<MediaDeviceInfo> };
 
-export default function RoomVoice({ roomId, socket, guest, openProfile, directCall = false, toolbarTarget, statusTarget, matchTarget, aloneAction, onPublishing }: {
+export default function RoomVoice({ roomId, socket, guest, openProfile, directCall = false, toolbarTarget, statusTarget, matchTarget, aloneAction, onPublishing, minimized = false, roomName, miniAboveDock, onVoiceChanged }: {
   roomId: string; socket: ChatSocket | null; guest: Guest; openProfile: (guest: Guest) => void; directCall?: boolean;
   toolbarTarget?: HTMLElement | null;
   statusTarget?: HTMLElement | null;
   matchTarget?: HTMLElement | null;
   aloneAction?: ReactNode;
   onPublishing?: (publishing: boolean) => void;
+  minimized?: boolean;
+  roomName?: string;
+  miniAboveDock?: boolean;
+  onVoiceChanged?: () => void;
 }) {
   const [settings, setSettings] = useState<IceSettings>();
   const [consent, setConsent] = useState(() => {
@@ -34,6 +40,15 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, directCa
   const [revision, retry] = useState(0);
   const [state, setState] = useState<MeshState | null>(null);
   const reactions = useVoiceReactions(socket, state);
+  const junctionBusy = junctionVoice(value => directCall && !!value.peerId);
+  const activePeerId = state?.ownPeerId;
+  useEffect(() => {
+    if (directCall || !activePeerId) return;
+    junctionVoice.setState({ peerId: activePeerId });
+    return () => {
+      if (junctionVoice.getState().peerId === activePeerId) junctionVoice.setState({ peerId: undefined });
+    };
+  }, [directCall, activePeerId]);
   const [match, setMatch] = useState<MatchState>({ status: 'idle' });
   const [matchAccepted, setMatchAccepted] = useState(false);
   const [failure, setFailure] = useState('');
@@ -86,7 +101,7 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, directCa
   }, [socket, roomId, revision]);
 
   useEffect(() => {
-    if (!socket || !settings || leftVoice || (directCall ? !matchId : !wanted && !matchId) || !voiceAllowed) return;
+    if (!socket || !settings || leftVoice || junctionBusy || (directCall ? !matchId : !wanted && !matchId) || !voiceAllowed) return;
     if (typeof RTCPeerConnection === 'undefined') {
       setFailure('This browser does not support WebRTC voice.');
       return;
@@ -96,7 +111,7 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, directCa
     let engine: VoiceMesh | undefined;
     setFailure('');
     const cleanup = (id: string) => {
-      if (socket.connected) void socket.timeout(8000).emitWithAck('webrtc:leave', { peerId: id }).catch(() => {});
+      if (socket.connected) void socket.timeout(8000).emitWithAck('webrtc:leave', { peerId: id }).then(onVoiceChanged).catch(() => {});
     };
     const revoked = (event: { peerId: string; message: string }) => {
       if (event.peerId !== peerId) return;
@@ -131,6 +146,7 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, directCa
         if (!cancelled && peerId === id) {
           // The readiness broadcast may have already established peer connections.
           engine.ensureInitialSnapshot(ready);
+          onVoiceChanged?.();
         }
       } catch (error) {
         if (!cancelled) {
@@ -155,7 +171,7 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, directCa
       if (peerId) cleanup(peerId);
       setState(null);
     };
-  }, [socket, settings, roomId, wanted, voiceAllowed, consent, matchId, directCall, leftVoice]);
+  }, [socket, settings, roomId, wanted, voiceAllowed, consent, matchId, directCall, leftVoice, junctionBusy, onVoiceChanged]);
 
   function acceptPrivacy() {
     try { sessionStorage.setItem('junction-direct-voice-v1', 'accepted'); } catch { /* Keep consent for this visit. */ }
@@ -167,7 +183,7 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, directCa
     setVolume(level);
     playback.current = { speaker: on, volume: level };
     mesh.current?.setPlayback(on, level);
-    if (on && !speaker) void mesh.current?.enableAudio();
+    if (on && (!speaker || state?.playback === false)) void mesh.current?.enableAudio();
   }
   function rejoin() {
     setLeftVoice(false);
@@ -198,7 +214,7 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, directCa
     finally { setBusy(false); }
   }
   async function matchAction(action: 'queue' | 'accept' | 'cancel') {
-    if (!socket?.connected) return;
+    if (!socket?.connected || junctionBusy && action !== 'cancel') return;
     setMatchFailure('');
     try {
       if (action === 'queue') {
@@ -220,12 +236,22 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, directCa
   const reachedVoice = status === 'Connected' || status === 'Listening';
   const voiceCount = state ? state.people.length + 1 : 0;
   const voiceStatus = <span className="voice-connection" role="status"><i className={reachedVoice ? 'live-dot' : 'idle-dot'} aria-hidden="true"/>{status}</span>;
-  const matchButton = <Button disabled={!socket} onClick={event => {
+  const matchButton = <Button disabled={!socket || junctionBusy} onClick={event => {
     const menu = event.currentTarget.closest('details');
     if (menu) { menu.open = false; menu.querySelector('summary')?.focus(); }
     void matchAction('queue');
   }}>{directCall ? 'Start voice call' : 'Find a private voice match'}</Button>;
 
+  function leaveVoice() {
+    mesh.current?.close();
+    setState(null);
+    setLeftVoice(true);
+    setWanted(false);
+    setFailure('');
+    if (match.status !== 'idle') void matchAction('cancel');
+  }
+
+  const playbackOn = speaker && volume > 0 && state?.playback !== false;
   const toolbar = (!directCall || !!matchId) && <div className="voice-controls glass-toolbar" aria-label="Voice controls">
     <Button disabled={!state || busy} onClick={() => void changeMic()} aria-label={state?.microphone ? 'Mute microphone' : 'Unmute microphone'}
       title={state?.microphone ? 'Mute microphone' : 'Unmute microphone'} data-active={!!state?.microphone}>
@@ -250,16 +276,33 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, directCa
       <Hand size={18}/><span>{state?.hand ? 'Lower hand' : 'Raise hand'}</span>
     </Button>
     {state && <ReactionPicker send={reactions.send} sending={reactions.sending}/>}
-    {!leftVoice && (wanted || matchId) && !!voiceAllowed ? <Button className="danger" aria-label="Leave voice" title="Leave voice" onClick={() => {
-      mesh.current?.close();
-      setState(null);
-      setLeftVoice(true);
-      setWanted(false);
-      if (matchId) void matchAction('cancel');
-    }}><PhoneOff size={18}/><span>Leave voice</span></Button> : !directCall && voiceAllowed &&
+    {!leftVoice && (wanted || matchId) && !!voiceAllowed ? <Button className="danger" aria-label="Leave voice" title="Leave voice" onClick={leaveVoice}><PhoneOff size={18}/><span>Leave voice</span></Button> : !directCall && voiceAllowed &&
       <Button className="primary" disabled={leftVoice && !!matchId} onClick={rejoin}>Rejoin Voice</Button>}
   </div>;
   return <>
+    {minimized && state && roomName && createPortal(
+      <section className="voice-mini glass-popover" aria-label="Active Junction voice"
+        data-above-dock={miniAboveDock}>
+        <Link className="voice-mini-room" to={'/junction/' + roomId} aria-label={'Reopen ' + roomName}>
+          <span className="voice-mini-icon"><Headphones size={19} aria-hidden="true"/></span>
+          <span className="voice-mini-details"><strong>{roomName}</strong>
+            <small role="status">{state.screen?.local ? status + ' · Sharing screen' : reachedVoice ? status + ' · In voice' : status}</small>
+          </span>
+        </Link>
+        <Button type="button" disabled={busy} aria-label={state.microphone ? 'Mute microphone' : 'Unmute microphone'}
+          title={state.microphone ? 'Mute microphone' : 'Unmute microphone'} onClick={() => void changeMic()}>
+          {state.microphone ? <Mic size={19}/> : <MicOff size={19}/>}
+        </Button>
+        <Button type="button" aria-label={playbackOn ? 'Mute speaker' : 'Enable speaker audio'}
+          title={playbackOn ? 'Mute speaker' : 'Enable speaker audio'}
+          onClick={() => changePlayback(!playbackOn, volume || 1)}>
+          {playbackOn ? <Volume2 size={19}/> : <VolumeX size={19}/>}
+        </Button>
+        <Button type="button" className="voice-mini-leave" aria-label="Leave voice" title="Leave voice" onClick={leaveVoice}>
+          <PhoneOff size={19}/>
+        </Button>
+        {failure && <small className="voice-mini-error" role="alert">{failure}</small>}
+      </section>, document.body)}
     {statusTarget && createPortal(<>
       {state && <span><Headphones size={14} aria-hidden="true"/> {voiceCount} in voice</span>}{voiceStatus}
     </>, statusTarget)}
@@ -334,10 +377,11 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, directCa
         {match.status === 'waiting' && <span role="status">Looking for a match</span>}
         {match.status === 'offered' && <>
           <span role="status">{matchAccepted || match.accepted ? 'Waiting for ' + match.guest.nickname : (directCall ? 'Incoming call from ' : 'Match with ') + match.guest.nickname}</span>
-          <Button disabled={matchAccepted || match.accepted} onClick={() => void matchAction('accept')}>{directCall ? 'Accept call' : 'Accept match'}</Button>
+          <Button disabled={junctionBusy || matchAccepted || match.accepted} onClick={() => void matchAction('accept')}>{directCall ? 'Accept call' : 'Accept match'}</Button>
         </>}
         {match.status !== 'idle' && <Button onClick={() => void matchAction('cancel')}>{directCall ? matchId ? 'End call' : 'Decline or cancel call' : matchId ? 'End match' : 'Cancel match'}</Button>}
       </div>}
+      {junctionBusy && <p className="voice-off-message">Leave Junction voice before starting or accepting a direct call.</p>}
       {matchFailure && <Notice text={matchFailure}/>}
     </section>
     {toolbarTarget === undefined ? toolbar : toolbarTarget && createPortal(toolbar, toolbarTarget)}

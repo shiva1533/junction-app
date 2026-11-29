@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { JunctionCard, Notice, ProfileDialog, Skeleton } from '../apps/web/src/ui';
+import { junctionArtwork } from '../apps/web/src/junction-artwork';
 import RoomVoice from '../apps/web/src/room-voice';
 import { identity } from '../apps/web/src/api';
 import type { ChatSocket } from '../apps/web/src/chat';
@@ -42,13 +43,23 @@ it('renders the active screen with separate playback and optional theater and ch
 });
 HTMLDialogElement.prototype.showModal ??= function () { this.open = true; };
 
+it('upgrades seeded city thumbnails and preserves custom room covers', () => {
+  expect(junctionArtwork('/cities/hyderabad.svg')).toBe('/cities/hyderabad-landmark.webp');
+  expect(junctionArtwork('/cities/mumbai.svg')).toBe('/cities/mumbai-landmark.webp');
+  expect(junctionArtwork('/api/v1/custom-rooms/r-example/cover')).toBe('/api/v1/custom-rooms/r-example/cover');
+});
+
 it('renders real zero counts and a functional room entry button', () => {
   const join = vi.fn();
+  const details = vi.fn();
   render(<JunctionCard room={{ slug: 'hyderabad', name: 'Hyderabad Junction', city: 'Hyderabad', category: 'Hangout',
-    description: 'Meet new people.', image: '/cities/hyderabad.svg', online: 0, voice: 0, lastActivityAt: null }} join={join}/>);
+    description: 'Meet new people.', image: '/cities/hyderabad.svg', online: 0, voice: 0, lastActivityAt: null }} join={join} details={details}/>);
   expect(screen.getByText('0 online')).toBeTruthy();
   expect(screen.queryByText('Live')).toBeNull();
-  expect(screen.queryByText('Meet new people.')).toBeNull();
+  expect(screen.getByText('Meet new people.')).toBeTruthy();
+  expect(screen.getByText('0 in voice')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Details for Hyderabad Junction' }));
+  expect(details).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole('button', { name: 'Join Hyderabad Junction' }));
   expect(join).toHaveBeenCalledOnce();
 });

@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 
 const output = resolve('apps/web/dist');
-const mime: Record<string, string> = { js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', webp: 'image/webp', html: 'text/html' };
+const mime: Record<string, string> = { js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', webp: 'image/webp', woff2: 'font/woff2', html: 'text/html' };
 
 function socketFixture(receive: (event: string, data: any, reply: (data: unknown) => void, sid: string) => void = () => {}) {
   type Connection = { queued: string[]; poll?: (packets: string[]) => void };
@@ -51,10 +51,11 @@ function socketFixture(receive: (event: string, data: any, reply: (data: unknown
 test('room chat stays mounted through desktop, tablet and mobile layout changes', async ({ page }) => {
   test.skip(process.env.TEST_PRODUCT_UI !== '1', 'Build the app and set TEST_PRODUCT_UI=1 to run this UI fixture.');
   const guest = { guestId: '3f366c3d-1111-4333-a54d-54e97a12fe11', nickname: 'Room Guest', avatar: 'moon',
-    appearance: { mode: 'Dark', accent: 'Sunset', chatBackground: 'Dots', seasonal: false } };
+    appearance: { mode: 'Light', accent: 'Violet', chatBackground: 'Dots', seasonal: false } };
   const room = { slug: 'hyderabad', name: 'Hyderabad Junction', city: 'Hyderabad', category: 'Hangout', description: 'Meet new people.',
     image: '/cities/hyderabad.svg', online: 1, voice: 1 };
   const destination = { ...room, slug: 'pune', name: 'Pune Junction', city: 'Pune', online: 0, voice: 0 };
+  const blockedRoom = { ...room, slug: 'blocked-fixture', name: 'Restricted Junction' };
   const sender = { guestId: '3f366c3d-2222-4333-a54d-54e97a12fe11', nickname: 'Room Friend', avatar: 'wave' };
   const thread = { id: 'dm-room-friends', name: 'Room Friends', kind: 'group', members: [guest, sender], unread: 2, avatar: 'wave', owner: false, muted: false };
   const message = (number: number, content: string, clientMessageId = guest.guestId) => ({
@@ -68,6 +69,7 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
   let joins = 0;
   let roomSocket = '';
   let roomLeaves = 0;
+  let mediaJoins = 0;
   let mediaLeaves = 0;
   let destinationAttempts = 0;
   let exitAttempts = 0;
@@ -85,7 +87,9 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
       latest = { ...latest, reactions: { [data.emoji]: [guest.guestId] }, version: latest.version + 1 };
       reply(latest);
     }
-    if (event === 'webrtc:join' || event === 'webrtc:ready') reply(voiceSnapshot);
+    if (event === 'webrtc:join') { mediaJoins++; reply(voiceSnapshot); }
+    if (event === 'webrtc:ready') reply(voiceSnapshot);
+    if (event === 'webrtc:mic') reply(null);
     if (event === 'webrtc:leave') { mediaLeaves++; reply(null); }
     if (event === 'webrtc:hand') {
       reply(null);
@@ -114,6 +118,14 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
     }
   });
   await page.addInitScript(() => {
+    const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    const audioTracks: MediaStreamTrack[] = [];
+    Object.assign(window, { junctionTestMicStates: () => audioTracks.map(track => track.readyState) });
+    navigator.mediaDevices.getUserMedia = async constraints => {
+      const stream = await getUserMedia(constraints);
+      audioTracks.push(...stream.getAudioTracks());
+      return stream;
+    };
     navigator.mediaDevices.getDisplayMedia = async () => {
       const canvas = document.createElement('canvas');
       canvas.width = 640;
@@ -135,13 +147,17 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
     if (path === '/socket.io/') return socket.route(route, url);
     if (path === '/api/v1/auth/refresh') return route.fulfill({ json: { guest, accessToken: 'fixture', expiresAt: Date.now() + 600_000 } });
     if (path === '/api/v1/moderation/access') return route.fulfill({ json: { allowed: false } });
-    if (path === '/api/v1/junctions') return route.fulfill({ json: { rooms: [room, destination,
+    if (path === '/api/v1/junctions') return route.fulfill({ json: { online: 1, rooms: [room, destination, blockedRoom,
       { ...destination, slug: 'closed-fixture', name: 'Full Junction', full: true },
       { ...destination, slug: 'private-fixture', name: 'Private Junction', visibility: 'private' },
     ] } });
     if (path === '/api/v1/junctions/hyderabad') return route.fulfill({ json: room });
     if (path === '/api/v1/junctions/hyderabad/join') return route.fulfill({ json: {} });
     if (path === '/api/v1/junctions/hyderabad/leave') { roomLeaves++; return route.fulfill({ json: null }); }
+    if (path === '/api/v1/junctions/blocked-fixture') return route.fulfill({ json: blockedRoom });
+    if (path === '/api/v1/junctions/blocked-fixture/join') return route.fulfill({
+      status: 403, json: { error: { code: 'FORBIDDEN', message: 'Admission denied.' } },
+    });
     if (path === '/api/v1/junctions/pune') return route.fulfill({ json: destination });
     if (path === '/api/v1/junctions/pune/join') {
       if (++destinationAttempts === 1) return route.fulfill({ status: 409, json: { error: { code: 'ROOM_FULL', message: 'Room filled up.' } } });
@@ -158,16 +174,17 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
       thread.muted = route.request().postDataJSON().muted;
       return route.fulfill({ json: { muted: thread.muted } });
     }
+    if (path === '/api/v1/friends') return route.fulfill({ json: { people: [], cursor: null } });
     if (path === '/api/v1/friends/requests') return route.fulfill({ json: { people: [], cursor: null, pendingIncoming: 0 } });
     if (path === '/api/v1/junctions/hyderabad/messages') return route.fulfill({ json: { messages: history, nextCursor: null, generation: 0 } });
     if (path === '/api/v1/voice/config') return route.fulfill({ json: { mode: 'all', iceServers: [], timeoutMs: 8000, bitrate: 20000 } });
-    const asset = path.startsWith('/assets/') || path === '/junction.svg' ? resolve(output, '.' + path) : resolve(output, 'index.html');
+    const asset = path.startsWith('/assets/') || path.startsWith('/fonts/') || path.startsWith('/cities/') || path === '/headphones.webp' || path === '/junction.svg' ? resolve(output, '.' + path) : resolve(output, 'index.html');
     if (!asset.startsWith(output + sep) || path.startsWith('/api/')) return route.fulfill({ status: 404 });
     return route.fulfill({ body: await readFile(asset), contentType: mime[asset.split('.').at(-1)!] });
   });
   try {
     const desktop = test.info().project.name === 'desktop';
-    await page.setViewportSize(desktop ? { width: 1440, height: 800 } : { width: 320, height: 640 });
+    await page.setViewportSize(desktop ? { width: 1440, height: 800 } : { width: 390, height: 760 });
     await page.goto('https://junction.example/junction/hyderabad');
     const chat = page.getByRole('complementary', { name: 'Room chat' });
     const nav = page.getByRole('complementary', { name: 'Junction navigation' });
@@ -179,14 +196,87 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
     await page.getByRole('button', { name: 'Accept and enable voice' }).click();
     await expect(page.getByText('1 in voice', { exact: true })).toBeVisible();
     await expect(page.getByText('Room Guest (you)')).toBeVisible();
-    await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(15, 13, 24)');
+    await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(252, 251, 255)');
     if (!desktop) {
       const mic = await page.getByRole('button', { name: 'Unmute microphone' }).boundingBox();
       const leave = await page.getByRole('button', { name: 'Leave voice', exact: true }).boundingBox();
       expect(Math.abs(mic!.y - leave!.y)).toBeLessThan(2);
     }
-    await page.screenshot({ path: test.info().outputPath('dark-room.png') });
+    await expect(page.getByRole('heading', { name: 'Hyderabad Junction' })).toHaveCSS('font-family', /Inter/);
+    const roomTitleFont = await page.getByRole('heading', { name: 'Hyderabad Junction' }).evaluate(element => getComputedStyle(element).fontSize);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    await page.screenshot({ path: test.info().outputPath('light-room.png') });
     await expect(page.getByRole('navigation', { name: 'Discovery navigation' })).toBeHidden();
+    const mini = page.getByRole('region', { name: 'Active Junction voice' });
+    const tracks = () => page.evaluate(() => (window as unknown as { junctionTestMicStates: () => string[] }).junctionTestMicStates());
+    await page.getByRole('button', { name: 'Unmute microphone' }).click();
+    await expect(page.getByLabel('Microphone on', { exact: true })).toBeVisible();
+    expect(await tracks()).toEqual(['live']);
+    await page.getByRole('link', { name: 'Back to Discover' }).click();
+    await expect(page.getByRole('heading', { name: 'Explore Rooms.' })).toBeVisible();
+    await expect(mini).toBeInViewport();
+    const title = page.getByRole('heading', { name: 'Explore Rooms.' });
+    const titleFont = await title.evaluate(element => getComputedStyle(element).fontSize);
+    const miniFont = await mini.locator('strong').evaluate(element => getComputedStyle(element).fontSize);
+    expect(titleFont).toBe(roomTitleFont);
+    await page.locator('html').evaluate(root => { root.dataset.mode = 'Dark'; });
+    await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(15, 13, 24)');
+    await expect(title).toHaveCSS('font-size', titleFont);
+    await expect(mini.locator('strong')).toHaveCSS('font-size', miniFont);
+    await page.locator('html').evaluate(root => { root.dataset.mode = 'Light'; });
+    await expect.poll(() => page.locator('.compact-room-media img').first().evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(320);
+    await page.screenshot({ path: test.info().outputPath('discover-active-voice.png') });
+    await expect(mini.getByRole('button', { name: 'Mute microphone' })).toBeVisible();
+    if (!desktop) {
+      const dock = page.getByRole('navigation', { name: 'Discovery navigation' });
+      expect((await mini.boundingBox())!.y + (await mini.boundingBox())!.height).toBeLessThanOrEqual((await dock.boundingBox())!.y);
+    }
+    await page.getByRole('button', { name: 'Join Restricted Junction' }).click();
+    await page.getByRole('dialog', { name: 'Switch Junction?' }).getByRole('button', { name: 'Switch Junction' }).click();
+    await expect(page.getByText('Admission denied.', { exact: true })).toBeVisible();
+    await expect(mini.getByRole('button', { name: 'Mute microphone' })).toBeVisible();
+    expect(await tracks()).toEqual(['live']);
+    await mini.getByRole('link', { name: 'Reopen Hyderabad Junction' }).click();
+    await page.getByRole('link', { name: 'Back to Discover' }).click();
+    await mini.getByRole('button', { name: 'Mute speaker' }).click();
+    await expect(mini.getByRole('button', { name: 'Enable speaker audio' })).toBeVisible();
+    await mini.getByRole('button', { name: 'Enable speaker audio' }).click();
+    await mini.getByRole('button', { name: 'Mute microphone' }).click();
+    await expect(mini.getByRole('button', { name: 'Unmute microphone' })).toBeVisible();
+    await expect.poll(tracks).toEqual(['ended']);
+    await mini.getByRole('button', { name: 'Unmute microphone' }).click();
+    await expect(mini.getByRole('button', { name: 'Mute microphone' })).toBeVisible();
+    await page.getByRole('navigation', { name: 'Discovery navigation' }).getByRole('link', { name: 'Messages', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Messages', exact: true })).toBeVisible();
+    await expect(mini).toBeInViewport();
+    if (desktop) {
+      await page.getByRole('navigation', { name: 'Social navigation' }).getByRole('button', { name: 'Friends' }).click();
+      const friends = page.getByRole('dialog', { name: 'Friends' });
+      await expect(friends).toBeVisible();
+      await friends.getByRole('button', { name: 'Close', exact: true }).click();
+    } else {
+      await page.getByRole('navigation', { name: 'Discovery navigation' }).getByRole('link', { name: 'Friends', exact: true }).click();
+      await expect(page.getByRole('region', { name: 'Friends' })).toBeVisible();
+    }
+    expect(await tracks()).toEqual(['ended', 'live']);
+    await mini.getByRole('link', { name: 'Reopen Hyderabad Junction' }).click();
+    await expect(mini).toHaveCount(0);
+    await expect(page.getByLabel('Microphone on', { exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(mini.getByRole('button', { name: 'Mute microphone' })).toBeVisible();
+    expect(joins).toBe(1);
+    expect(mediaJoins).toBe(1);
+    expect(mediaLeaves).toBe(0);
+    await mini.getByRole('button', { name: 'Leave voice', exact: true }).click();
+    await expect(mini).toHaveCount(0);
+    await expect.poll(tracks).toEqual(['ended', 'ended']);
+    await expect.poll(() => mediaLeaves).toBe(1);
+    await page.goForward();
+    await expect(page.getByRole('button', { name: 'Rejoin Voice' })).toBeVisible();
+    await page.getByRole('button', { name: 'Rejoin Voice' }).click();
+    await expect(page.getByLabel('Microphone off', { exact: true })).toBeVisible();
+    mediaLeaves = 0;
+
     await page.getByRole('button', { name: 'Explore Junctions' }).click();
     const explorer = page.getByRole('dialog', { name: 'Explore Junctions' });
     await expect(explorer.getByRole('button', { name: 'Current' })).toBeDisabled();
@@ -392,15 +482,16 @@ test('purple discovery, account tabs and optional guest entry at the project vie
           description: 'Trade ideas.', online: 0, voice: 0, lastActivityAt: null, image: '/cities/pune.svg' },
       ] } });
     }
-    const asset = pathname.startsWith('/assets/') || pathname.startsWith('/cities/') || pathname === '/headphones.webp' || pathname === '/junction.svg'
+    const asset = pathname.startsWith('/assets/') || pathname.startsWith('/fonts/') || pathname.startsWith('/cities/') || pathname === '/headphones.webp' || pathname === '/junction.svg'
       ? resolve(output, '.' + pathname) : resolve(output, 'index.html');
     if (!asset.startsWith(output + sep) || pathname.startsWith('/api/')) return route.fulfill({ status: 404 });
     return route.fulfill({ body: await readFile(asset), contentType: mime[asset.split('.').at(-1)!] ?? 'application/octet-stream' });
   });
   await page.goto('https://junction.example/');
-  await expect(page.getByRole('heading', { name: 'Explore Rooms' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Explore Rooms.' })).toBeVisible();
   const heroArt = page.locator('.hero-art');
   await expect.poll(() => heroArt.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(540);
+  await expect.poll(() => page.evaluate(async () => (await document.fonts.load('16px Inter')).some(font => font.status === 'loaded'))).toBe(true);
   await expect(page.getByText('2 public rooms', { exact: true })).toBeVisible();
   const nav = page.getByRole('navigation', { name: 'Discovery navigation' });
   const mobileNav = test.info().project.name === 'mobile' ? 'link' : 'button';
@@ -416,20 +507,26 @@ test('purple discovery, account tabs and optional guest entry at the project vie
     }
   }
   await expect(page.getByRole('button', { name: 'Shuffle Junction' })).toHaveCount(0);
-  await page.getByRole('group', { name: 'Filter by category' }).getByRole('button', { name: 'Hangout', exact: true }).click();
-  await expect(page.locator('.junction-card')).toHaveCount(1);
-  await page.getByRole('group', { name: 'Filter by category' }).getByRole('button', { name: 'All Rooms' }).click();
+  await expect(page.getByRole('group', { name: 'Filter by category' })).toHaveCount(0);
+  await expect(page.getByRole('group', { name: 'Discovery views' })).toHaveCount(0);
+  await expect(page.getByLabel('Sort Junctions')).toHaveValue('Most Active');
+  await page.getByLabel('Sort Junctions').selectOption('Most Voice Participants');
   await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(252, 251, 255)');
   await expect(page.locator('.junction-card')).toHaveCount(2);
   await expect(page.getByRole('button', { name: 'Join Random' })).toHaveCSS('background-color', 'rgb(112, 41, 217)');
-  await page.screenshot({ path: test.info().outputPath('light-discover.png') });
+  if (mobileNav === 'link') await page.setViewportSize({ width: 390, height: 760 });
   const art = page.locator('.junction-card img').first();
+  await expect(art).toHaveAttribute('src', '/cities/hyderabad-landmark.webp');
   await art.scrollIntoViewIfNeeded();
-  await expect.poll(() => art.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  await expect.poll(() => art.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(320);
+  await page.screenshot({ path: test.info().outputPath('light-discover.png') });
   await expect(page.locator('.junction-card').first()).toContainText('0 online');
-  await expect(page.getByText('Meet new people.', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Meet new people.', { exact: true })).toBeVisible();
   await expect(nav.getByRole('button', { name: 'Favorites' })).toHaveCount(0);
-  await expect(page.getByRole('group', { name: 'Discovery views' }).getByRole('button', { name: 'Favorites' })).toBeVisible();
+  await page.getByRole('button', { name: 'Details for Hyderabad Junction' }).click();
+  const details = page.getByRole('dialog', { name: 'Hyderabad Junction' });
+  await expect(details.getByText('Meet new people.')).toBeVisible();
+  await details.getByRole('button', { name: 'Close', exact: true }).click();
   await page.getByLabel('Search Junctions').fill('Pune');
   await expect(page.locator('.junction-card')).toHaveCount(1);
   await expect(page.getByRole('button', { name: 'Join Pune Junction' })).toBeVisible();
@@ -438,7 +535,7 @@ test('purple discovery, account tabs and optional guest entry at the project vie
   await expect(randomEntry.getByRole('link', { name: 'Log in or create an account' })).toHaveAttribute('href', '/account?next=%2Fjunction%2Fpune');
   await randomEntry.getByRole('button', { name: 'Close', exact: true }).click();
   if (test.info().project.name === 'desktop') {
-    for (const [width, columns] of [[1920, 4], [1440, 4], [1280, 4], [1024, 3], [768, 2], [430, 2], [414, 1],
+    for (const [width, columns] of [[1920, 3], [1440, 3], [1280, 3], [1024, 2], [768, 2], [430, 1], [414, 1],
       [390, 1], [375, 1], [360, 1], [320, 1]]) {
       await page.setViewportSize({ width, height: 720 });
       await expect.poll(() => page.locator('.card-grid').evaluate(grid => getComputedStyle(grid).gridTemplateColumns.split(' ').length)).toBe(columns);
@@ -507,7 +604,7 @@ test('custom room preview and private inbox render and work at narrow widths', a
     if (pathname === '/api/v1/custom-rooms/mine') return route.fulfill({ json: [
       { slug: 'r-evening', name: 'Evening Chai', visibility: 'public', status: 'active', owner: true, online: 3, voice: 1, capacity: 20 },
     ] });
-    const asset = pathname.startsWith('/assets/') || pathname.startsWith('/cities/') || pathname === '/headphones.webp' || pathname === '/junction.svg'
+    const asset = pathname.startsWith('/assets/') || pathname.startsWith('/fonts/') || pathname.startsWith('/cities/') || pathname === '/headphones.webp' || pathname === '/junction.svg'
       ? resolve(output, '.' + pathname) : resolve(output, 'index.html');
     if (!asset.startsWith(output + sep) || pathname.startsWith('/api/') || pathname.startsWith('/socket.io/')) return route.fulfill({ status: 404 });
     return route.fulfill({ body: await readFile(asset), contentType: mime[asset.split('.').at(-1)!] ?? 'application/octet-stream' });
@@ -537,7 +634,8 @@ test('custom room preview and private inbox render and work at narrow widths', a
   await expect(page.getByText('Favorite could not be saved.')).toBeVisible();
   await favorite.click();
   await expect.poll(() => own.favoriteRooms).toEqual(['hyderabad']);
-  await page.getByRole('group', { name: 'Discovery views' }).getByRole('button', { name: 'Favorites', exact: true }).click();
+  await page.getByLabel('Account menu').click();
+  await page.getByRole('button', { name: 'Favorites', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Join Hyderabad Junction' })).toBeVisible();
   await navigation.getByRole(navigationRole, { name: 'My Rooms' }).click();
   const ownRooms = page.getByRole(sectionRole, { name: 'My rooms' });
@@ -643,7 +741,7 @@ test('account settings save profile and appearance, gate alerts, and show recove
     if (path === '/api/v1/conversations') return route.fulfill({ json: [group, direct] });
     if (/^\/api\/v1\/junctions\/[^/]+\/messages$/.test(path)) return route.fulfill({ json: { messages: [], generation: 0, nextCursor: null } });
     if (path === '/api/v1/voice/config') return route.fulfill({ json: { mode: 'disabled', iceServers: [], timeoutMs: 8000, bitrate: 20_000 } });
-    const asset = path.startsWith('/assets/') || path.startsWith('/cities/') || path === '/headphones.webp' || path === '/junction.svg'
+    const asset = path.startsWith('/assets/') || path.startsWith('/fonts/') || path.startsWith('/cities/') || path === '/headphones.webp' || path === '/junction.svg'
       ? resolve(output, '.' + path) : resolve(output, 'index.html');
     if (!asset.startsWith(output + sep) || path.startsWith('/api/')) return route.fulfill({ status: 404 });
     return route.fulfill({ body: await readFile(asset), contentType: mime[asset.split('.').at(-1)!] });
@@ -774,7 +872,7 @@ test('a stale browser credential clears automatically and guest entry remains av
     }
     if (pathname === '/api/v1/junctions') return route.fulfill({ json: { rooms: [], online: 0 } });
     if (pathname === '/socket.io/' || pathname.startsWith('/api/')) return route.fulfill({ status: 404 });
-    const asset = pathname.startsWith('/assets/') || pathname.startsWith('/cities/') || pathname === '/headphones.webp' || pathname === '/junction.svg'
+    const asset = pathname.startsWith('/assets/') || pathname.startsWith('/fonts/') || pathname.startsWith('/cities/') || pathname === '/headphones.webp' || pathname === '/junction.svg'
       ? resolve(output, '.' + pathname) : resolve(output, 'index.html');
     return route.fulfill({ body: await readFile(asset), contentType: mime[asset.split('.').at(-1)!] });
   });

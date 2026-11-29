@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 import { customRoomInput, roomCategories, roomThemes, type Guest, type Junction } from '@junction/shared';
 import { authorized, errorText, identity, request } from './api';
 import { Button, Dialog, Input, Notice, Spinner } from './ui';
+import { junctionArtwork } from './junction-artwork';
 
 const capacities = [4, 6, 8, 10, 20] as const;
 const languages = ['English', 'Hindi', 'Telugu', 'Tamil', 'Kannada', 'Malayalam', 'Bengali', 'Marathi', 'Other'];
@@ -57,7 +58,7 @@ export function CreateRoomDialog({ close, created }: { close: () => void; create
         {cities.isPending && <Spinner label="Loading cities"/>}
         {cities.error && <Notice text={errorText(cities.error)} retry={() => void cities.refetch()}/>}
         <div className="room-preview" data-theme={draft.theme}>
-          {!!(cover || currentCity) && <img src={cover || sampleCity(currentCity!)} alt=""/>}
+          {!!(cover || currentCity) && <img src={cover || junctionArtwork(sampleCity(currentCity!))} alt=""/>}
           <div><strong>{draft.name.trim() || 'Your room'}</strong><small>{draft.visibility === 'private' ? 'Invite only' : 'Public'} · {draft.capacity} seats · {draft.category}</small></div>
         </div>
         <fieldset className="room-form room-fields">

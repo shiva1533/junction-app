@@ -10,6 +10,8 @@ Junction defaults to Light Purple. Choose Dark Purple in **Account settings → 
 
 Use **Create room** for a public or invite-only room and **My rooms** to reopen or manage rooms you created. Use **Messages** to chat privately with friends, create groups, and start a direct voice call after both friends open the conversation. See [room and messaging behavior](docs/private-rooms-and-messages.md) for access and retention details.
 
+Use **Back to Discover** while in a Junction to browse with voice still active. The mini player opens the same room and controls its actual microphone and playback. **Leave voice** stops media and keeps text chat available. **Leave Junction** also exits the room. [Voice lifecycle](docs/webrtc-architecture.md#browsing-with-junction-voice-active)
+
 In a voice space or accepted direct call, use **Share Screen** to open the browser picker. Screen sharing options include lower bandwidth and optional display audio. See [screen sharing](docs/screen-sharing.md) for supported behavior and verification.
 
 ## Local development

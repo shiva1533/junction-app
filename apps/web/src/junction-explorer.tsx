@@ -4,6 +4,7 @@ import type { Junction } from '@junction/shared';
 import { errorText, request } from './api';
 import { discoveryRooms } from './discovery-ranking';
 import { Button, Dialog, Empty, Input, Notice, Spinner } from './ui';
+import { junctionArtwork } from './junction-artwork';
 
 type Catalog = { rooms: Junction[]; online: number; nextCursor?: string | null };
 export const catalogKey = ['discovery', 'catalog'] as const;
@@ -60,7 +61,7 @@ export function JunctionExplorer({ roomId, recent, close, choose, working, error
     </form>}
     {catalog.isSuccess && !rooms.length && <Empty>No Junctions match these filters.</Empty>}
     <ul className="explorer-list">{rooms.map(room => <li key={room.slug} aria-current={roomId === room.slug ? 'true' : undefined}>
-      <img src={room.image} alt="" loading="lazy"/>
+      <img src={junctionArtwork(room.image)} alt="" loading="lazy"/>
       <div><strong>{room.name}</strong><small>{room.city} · {room.category}</small>
         <small>{room.online} online · {room.voice ?? '—'} in voice</small></div>
       <Button disabled={working || roomId === room.slug || room.full} onClick={() => {

@@ -36,3 +36,28 @@ See [testing](testing.md) for the environment flags. Browser fixtures verify the
 | `npm run e2e -- voice-mesh --project desktop` with mesh and screen-sharing checks enabled | Both cases timed out at ICE negotiation, reproducing the earlier result. |
 
 Sampled main text, secondary text and primary-action pairs measured 5.92:1 to 17.20:1. The search and composer borders measured 3.10:1 or better against their intended control surfaces. The production build reports 17.76 kB gzipped CSS and 159.99 kB gzipped entry JavaScript, each about 0.2 kB above the baseline.
+
+## Compact Discover and persistent voice update
+
+Discover now has an open hero, one search field with a compact mobile sort selector, and horizontal cards with small city or room thumbnails. The mobile list uses one column. The catalog uses two columns from 768 px and three from 1240 px, with a 1280 px maximum content width. Card details remain accessible from the titles. Card stars save favorites, and the Discover account menu opens the saved list. Category browsing remains available in the in-room Explorer.
+
+Room cards display the existing live online and voice counts. The public catalog has no separate total-members field. A zero voice count is displayed as zero, and unavailable voice is labeled separately. The 48 KiB Latin Inter font is served locally with a system fallback for uncovered characters and its bundled SIL Open Font License.
+
+The bottom dock retains Discover, Messages, Friends and My Rooms. The mini player sits above it while voice is active and provides controls for the original WebRTC engine. See [voice lifecycle](webrtc-architecture.md#browsing-with-junction-voice-active).
+
+The live browser check also found two existing schema validation mismatches. Empty room descriptions now match the room creation form's optional field. Reply pointers allow an empty stored snapshot because the server resolves visible reply text from the original message and honors deletion.
+
+| Verification | Result |
+| --- | --- |
+| Node 26 typecheck and production build | Passed |
+| Standard Vitest and presence suites | 48 Vitest and 2 presence tests passed |
+| Chromium product fixtures | Desktop and Pixel 7 emulation check track state, single socket and peer admission, dock positioning, denied switches, search, sort and existing features at widths from 320 to 1920 px |
+| Browser against Express, Socket.IO and MongoDB | Desktop chat, reactions, replies and reload passed. The persistent reservation, live catalog count, room creation and random join passed on desktop and Pixel 7 emulation. Tests use browser-provided synthetic microphone input. |
+| Full MongoDB Vitest run | 53 passed and 3 failed. A separate checkout of the starting revision reproduced the same optional-photo serialization assertion and two guest-creation rate-limit failures. |
+| Multi-peer media and native picker | The direct audio mesh and remote screen tests timed out negotiating ICE. The available headless Chromium could not open the native picker. Physical mobile and cross-network media remain unverified. |
+
+## Shared typography and city landmarks
+
+Discover and voice-room headings share the Inter title scale. Room cards, voice tiles, chat and the mini player use the same text-size tokens. The mobile voice previews use the default Light Purple appearance, and the browser regression check confirms that selecting Dark Purple changes the palette while preserving type sizes.
+
+The eight Junctions use original generated landmark illustrations served as 320 px WebP thumbnails. Hyderabad uses Charminar, Bangalore uses Vidhana Soudha, Chennai uses Kapaleeshwarar Temple, Mumbai uses the Gateway of India, Delhi uses India Gate, Kolkata uses Victoria Memorial, Pune uses Shaniwar Wada, and Vizag uses Kailasagiri. The client resolves existing city image URLs across Discovery, Explorer and room previews. Custom covers retain their existing URLs.

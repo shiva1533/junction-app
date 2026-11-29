@@ -3,6 +3,7 @@ import type { Session } from '@junction/shared';
 const pending = new Map<string, Set<string>>();
 const exited = new Map<string, Set<string>>();
 const attempts = new Map<string, Promise<void>>();
+const leaving = new Map<string, Promise<unknown>>();
 
 function rooms(cache: Map<string, Set<string>>, kind: string, guestId: string) {
   const cached = cache.get(guestId);
@@ -62,4 +63,20 @@ export function reconcileRoomLeaves(session: Session, exit: (roomId: string) => 
     .finally(() => { attempts.delete(guestId); });
   attempts.set(guestId, attempt);
   return attempt;
+}
+
+export function trackRoomLeave(guestId: string, roomId: string, leave: () => Promise<unknown>) {
+  const key = guestId + ':' + roomId;
+  const pendingExit = leaving.get(key);
+  if (pendingExit) return pendingExit;
+  const exit = leave().catch(failure => {
+    queueRoomLeave(guestId, roomId);
+    throw failure;
+  }).finally(() => { leaving.delete(key); });
+  leaving.set(key, exit);
+  return exit;
+}
+
+export function pendingRoomLeave(guestId: string, roomId: string) {
+  return leaving.get(guestId + ':' + roomId);
 }

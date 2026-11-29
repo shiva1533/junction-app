@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react';
-import { ArrowRight, AudioLines, CircleAlert, LoaderCircle, Star, Users, X } from 'lucide-react';
+import { ArrowRight, AudioLines, Building2, CircleAlert, Headphones, LoaderCircle, MapPin, Star, X } from 'lucide-react';
 import { Link } from 'react-router';
 import { avatars, profile, type Guest, type Junction } from '@junction/shared';
 import { errorText, identity, profileImageUrl, saveProfile } from './api';
+import { junctionArtwork } from './junction-artwork';
 
 const symbols = { comet: '☄', moon: '☾', spark: '✦', flower: '✿', wave: '≈', planet: '◉' };
 export function Avatar({ avatar, large = false, photo, preview }: { avatar: Guest['avatar']; large?: boolean; photo?: string; preview?: string }) {
@@ -100,23 +101,33 @@ export function ProfileDialog({ close, complete, accountNext }: {
   </Dialog>;
 }
 export function Logo() { return <span className="logo"><span><AudioLines size={20} aria-hidden="true"/></span>junction.</span>; }
-export function JunctionCard({ room, join, disabled, favorite, onFavorite }: {
-  room: Junction; join: () => void; disabled?: boolean; favorite?: boolean; onFavorite?: () => void;
+export function JunctionCard({ room, join, details, disabled, favorite, onFavorite }: {
+  room: Junction; join: () => void; details: () => void; disabled?: boolean; favorite?: boolean; onFavorite?: () => void;
 }) {
-  return <article className="junction-card glass-card">
-    <div className="city-art"><img src={room.image} alt="" loading="lazy"/></div>
-    <div className="card-body">
-      <div className="discover-card-heading"><h3>{room.name}</h3>
-        {favorite !== undefined && <Button type="button" className="favorite-button" aria-pressed={favorite} disabled={!onFavorite}
-          aria-label={(favorite ? 'Remove favorite ' : 'Save favorite ') + room.name} onClick={onFavorite}><Star size={16}/></Button>}
+  const [failedImage, setFailedImage] = useState('');
+  return <article className="junction-card compact-room-card">
+    <div className="compact-room-media" aria-hidden="true">
+      {room.image && failedImage !== room.image
+        ? <img src={junctionArtwork(room.image)} alt="" width={96} height={96} loading="lazy" decoding="async" onError={() => setFailedImage(room.image)}/>
+        : <Building2 size={27}/>}
+    </div>
+    <div className="compact-room-body">
+      {room.city && <p className="compact-room-location"><MapPin size={13} aria-hidden="true"/>{room.city}</p>}
+      <h3><button type="button" className="compact-room-title" onClick={details}
+        aria-label={'Details for ' + room.name}>{room.name}</button></h3>
+      {room.description && <p className="compact-room-description">{room.description}</p>}
+      {favorite !== undefined && <Button type="button" className="favorite-button" aria-pressed={favorite} disabled={!onFavorite}
+        aria-label={(favorite ? 'Remove favorite ' : 'Save favorite ') + room.name} onClick={onFavorite}><Star size={16}/></Button>}
+    </div>
+    <footer className="compact-room-footer">
+      <div className="compact-room-counts">
+        <span><i className={room.online ? 'live-dot' : 'idle-dot'} aria-hidden="true"/>{room.online} online</span>
+        <span><Headphones size={14} aria-hidden="true"/>{typeof room.voice === 'number' ? room.voice + ' in voice' : 'Voice unavailable'}</span>
       </div>
-      <div className="discover-card-meta"><Users size={14} aria-hidden="true"/><span>{room.online} online</span>
-        {!!room.voice && <span className="discover-live"><i className="live-dot" aria-hidden="true"/> {room.voice} in voice</span>}
-        {room.kind === 'custom' && <span className="discover-custom-category">{room.category}</span>}</div>
       <Button className="join-button" onClick={join} disabled={disabled || room.full}
         aria-label={room.full ? room.name + ' is full' : 'Join ' + room.name}>
-        {room.full ? 'Room full' : <>Join <ArrowRight size={15} aria-hidden="true"/></>}
+        {room.full ? 'Room full' : <>Join <ArrowRight size={14} aria-hidden="true"/></>}
       </Button>
-    </div>
+    </footer>
   </article>;
 }

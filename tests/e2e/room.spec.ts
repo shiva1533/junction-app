@@ -4,7 +4,7 @@ test.skip(!process.env.TEST_WEB_URL, 'Set TEST_WEB_URL to a running deployment o
 
 async function join(page: Page, name: string) {
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Find your people.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Explore Rooms.' })).toBeVisible();
   await expect(page.locator('.junction-card')).toHaveCount(8);
   await page.getByRole('button', { name: 'Join Hyderabad Junction' }).click();
   await page.getByLabel('Nickname').fill(name);
@@ -17,7 +17,7 @@ async function join(page: Page, name: string) {
 async function openChat(page: Page) {
   const toggle = page.getByRole('button', { name: 'Chat', exact: true });
   if (await toggle.isVisible() && await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
-  await expect(page.getByLabel('Message')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
 }
 
 async function closeChat(page: Page) {
@@ -54,7 +54,7 @@ test('two guest contexts exchange chat and recover after reload', async ({ page,
     await openChat(page);
     await openChat(peer);
     const text = 'Hello Junction ' + Date.now();
-    await page.getByLabel('Message').fill(text);
+    await page.getByRole('textbox', { name: 'Message', exact: true }).fill(text);
     await page.getByRole('button', { name: 'Send message' }).click();
     await expect(peer.getByText(text, { exact: true })).toBeVisible();
     const source = (tab: Page) => tab.locator('.message').filter({ has: tab.getByText(text, { exact: true }) });
@@ -64,7 +64,7 @@ test('two guest contexts exchange chat and recover after reload', async ({ page,
     await source(peer).getByLabel('Message actions', { exact: true }).click();
     await source(peer).getByRole('button', { name: 'Reply to First Guest' }).click();
     const reply = 'Reply ' + Date.now();
-    await peer.getByLabel('Message').fill(reply);
+    await peer.getByRole('textbox', { name: 'Message', exact: true }).fill(reply);
     await peer.getByRole('button', { name: 'Send message' }).click();
     const receivedReply = page.locator('.message').filter({ has: page.getByText(reply, { exact: true }) });
     await expect(receivedReply.locator('blockquote')).toContainText(text);
@@ -140,14 +140,21 @@ test('WebRTC connects and publishes only on request', async ({ page, browser }) 
     await expect(peer.locator('html')).toHaveAttribute('data-remote-audio', 'true');
     await peer.getByRole('button', { name: 'Unmute microphone' }).click();
     await expect(people(page).getByLabel('Microphone on', { exact: true })).toHaveCount(2);
-    await page.getByRole('button', { name: 'Mute microphone' }).click();
+    await page.getByRole('link', { name: 'Back to Discover' }).click();
+    const mini = page.getByRole('region', { name: 'Active Junction voice' });
+    await expect(mini.getByText('Connected · In voice', { exact: true })).toBeVisible();
+    await expect(people(peer).getByLabel('Microphone on', { exact: true })).toHaveCount(2);
+    await mini.getByRole('button', { name: 'Mute microphone' }).click();
     await expect(people(peer).getByLabel('Microphone off', { exact: true })).toHaveCount(1);
+    await mini.getByRole('link', { name: 'Reopen Hyderabad Junction' }).click();
+    await expect(mini).toHaveCount(0);
+    await expect(people(page).getByLabel('Microphone off', { exact: true })).toHaveCount(1);
     await peer.getByRole('button', { name: 'Leave voice', exact: true }).click();
     await expect(people(page).getByText('Voice Second', { exact: true })).toHaveCount(0);
     const text = 'Still in text chat ' + Date.now();
     await openChat(peer);
     await openChat(page);
-    await peer.getByLabel('Message').fill(text);
+    await peer.getByRole('textbox', { name: 'Message', exact: true }).fill(text);
     await peer.getByRole('button', { name: 'Send message' }).click();
     await expect(page.getByText(text, { exact: true })).toBeVisible();
     await closeChat(peer);
@@ -171,4 +178,38 @@ test('WebRTC connects and publishes only on request', async ({ page, browser }) 
     await expect(page.getByRole('heading', { name: 'Voice lounge' })).toBeVisible();
     await expect(people(page).getByText('Voice Second', { exact: true })).toBeVisible();
   } finally { await second.close(); }
+});
+
+test('keeps a real server voice reservation while browsing and supports room creation', async ({ page }) => {
+  test.skip(process.env.TEST_WEBRTC !== '1', 'Enable against a running app with WebRTC direct mode.');
+  test.setTimeout(45_000);
+  await join(page, 'Browsing Guest');
+  await page.getByRole('button', { name: 'Accept and enable voice' }).click();
+  await expect(page.getByText('1 in voice', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Unmute microphone' }).click();
+  await expect(page.getByLabel('Microphone on', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Back to Discover' }).click();
+  const mini = page.getByRole('region', { name: 'Active Junction voice' });
+  await expect(mini.getByText('Listening · In voice', { exact: true })).toBeVisible();
+  const hyderabad = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Details for Hyderabad Junction' }) });
+  await expect(hyderabad.getByText('1 in voice', { exact: true })).toBeVisible();
+  await mini.getByRole('button', { name: 'Mute microphone' }).click();
+  await mini.getByRole('link', { name: 'Reopen Hyderabad Junction' }).click();
+  await expect(page.getByLabel('Microphone off', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Back to Discover' }).click();
+  await mini.getByRole('button', { name: 'Leave voice', exact: true }).click();
+  await expect(mini).toHaveCount(0);
+  await expect(hyderabad.getByText('0 in voice', { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Create Room', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Create room' });
+  await form.getByLabel('Title').fill('Quiet Corner');
+  await form.getByRole('button', { name: 'Create room', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Quiet Corner' })).toBeVisible();
+  await expect(page).toHaveURL(/\/junction\/r-/);
+  await page.getByRole('button', { name: 'Leave Junction', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Explore Rooms.' })).toBeVisible();
+  await page.getByRole('button', { name: 'Join Random', exact: true }).click();
+  await expect(page).toHaveURL(/\/junction\//);
+  await expect(page.getByRole('heading', { name: 'Voice lounge' })).toBeVisible();
 });

@@ -34,7 +34,7 @@ export const Sessions = model('GuestSession', new Schema({
 }, base));
 export const Junctions = model('Junction', new Schema({
   name: { type: String, required: true }, slug: { type: String, required: true, unique: true },
-  description: { type: String, required: true }, category: { type: String, required: true },
+  description: { type: String, default: '' }, category: { type: String, required: true },
   city: { type: String, required: true }, image: { type: String, required: true },
   isActive: { type: Boolean, default: true, required: true }, lastActivityAt: { type: Date, default: null },
   chatGeneration: { type: Number, default: 0 }, chatEmptyAt: { type: Date, default: null },
@@ -75,7 +75,8 @@ const sender = new Schema({
 }, { _id: false });
 const reply = new Schema({
   id: { type: String, required: true }, nickname: { type: String, required: true },
-  content: { type: String, required: true },
+  // Reply text is resolved from the original message so removals take effect.
+  content: { type: String, default: '' },
 }, { _id: false });
 const reaction = new Schema({
   guestId: { type: String, required: true }, emoji: { type: String, enum: [...emojis], required: true },

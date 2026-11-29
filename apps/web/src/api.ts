@@ -1,6 +1,6 @@
 import type { OwnProfile, Profile, Session } from '@junction/shared';
 import { create } from 'zustand';
-import { leavePending, reconcileRoomLeaves } from './room-exits';
+import { leavePending, pendingRoomLeave, reconcileRoomLeaves } from './room-exits';
 
 const base = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '');
 export const socketUrl = base || undefined;
@@ -66,6 +66,8 @@ export async function authorized<T>(path: string, method = 'GET', body?: unknown
   if (!session) throw new RequestError(401, 'SESSION_REQUIRED', 'Create a guest identity to continue.');
   async function authenticated(current: Session) {
     const join = method === 'POST' ? /^\/junctions\/([a-z][a-z0-9-]{1,39})\/join$/.exec(path)?.[1] : undefined;
+    const pendingExit = join && pendingRoomLeave(current.guest.guestId, join);
+    if (pendingExit) await pendingExit.catch(() => {});
     const cleanup = reconcileRoomLeaves(current, id => request('/junctions/' + id + '/leave', 'POST', {}, current.accessToken));
     if (join && leavePending(current.guest.guestId, join)) {
       await cleanup;
