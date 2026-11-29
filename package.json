@@ -2,8 +2,13 @@
   "name": "junction",
   "private": true,
   "type": "module",
-  "engines": { "node": "26.x" },
-  "workspaces": ["apps/*", "packages/*"],
+  "engines": {
+    "node": "26.x"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
     "dev": "npm run build -w @junction/shared && concurrently -k \"npm run dev -w @junction/api\" \"npm run dev -w @junction/web\"",
     "dev:lan": "npm run build -w @junction/shared && concurrently -k \"npm run dev -w @junction/api\" \"npm run dev -w @junction/web -- --host 0.0.0.0\"",
@@ -15,10 +20,12 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.56.0",
+    "@types/cookie-parser": "^1.4.10",
+    "@types/express": "^5.0.6",
+    "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^26.0.0",
     "concurrently": "^9.0.0",
     "typescript": "~5.9.3",
     "vitest": "^4.0.0"
   }
 }
-
