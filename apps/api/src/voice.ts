@@ -12,6 +12,7 @@ type Delivery = {
   snapshot: (socketId: string, state: VoiceSnapshot) => void;
   revoked: (socketId: string, state: { peerId: string; message: string }) => void;
   reaction?: (socketId: string, reaction: QuickReaction) => void;
+  rosterChanged?: (roomId: string) => void;
 };
 
 export function createVoice(limits: { peers: number; spaces: number; total: number; timeoutMs: number; reactionCooldownMs?: number }, send: Delivery) {
@@ -20,6 +21,9 @@ export function createVoice(limits: { peers: number; spaces: number; total: numb
   const peers = new Map<string, Member>();
   const blocked = new Set<string>();
   const reactions = new Map<string, { time: number; events: Map<string, number> }>();
+  const participants = (roomId: string) => [...sockets.values()]
+    .filter(member => member.ready && !member.matchId && member.roomId === roomId)
+    .map(member => member.peer.guestId);
   let nextReactionSweep = 0;
   const key = (a: string, b: string) => [a, b].sort().join(':');
   const sameSpace = (a: Member, b: Member) => a.matchId || b.matchId
@@ -49,7 +53,10 @@ export function createVoice(limits: { peers: number; spaces: number; total: numb
     peers.delete(member.peer.peerId);
     for (const other of sockets.values()) blocked.delete(key(member.peer.guestId, other.peer.guestId));
     if (message) send.revoked(socketId, { peerId: member.peer.peerId, message });
-    if (member.ready) broadcast(member);
+    if (member.ready) {
+      broadcast(member);
+      if (!member.matchId) send.rosterChanged?.(member.roomId);
+    }
   }
   function own(socketId: string, peerId: string) {
     const member = sockets.get(socketId);
@@ -119,6 +126,7 @@ export function createVoice(limits: { peers: number; spaces: number; total: numb
         clearTimeout(member.reservation);
         member.ready = true;
         broadcast(member);
+        if (!member.matchId) send.rosterChanged?.(member.roomId);
       }
       return snapshot(member);
     },
@@ -184,9 +192,8 @@ export function createVoice(limits: { peers: number; spaces: number; total: numb
       blocked.add(key(first, second));
       if (sameSpace(a, b)) broadcast(a);
     },
-    count(roomId: string) {
-      return [...sockets.values()].filter(member => member.ready && !member.matchId && member.roomId === roomId).length;
-    },
+    participants,
+    count: (roomId: string) => participants(roomId).length,
   };
 }
 

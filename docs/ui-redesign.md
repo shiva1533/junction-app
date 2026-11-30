@@ -58,6 +58,14 @@ The live browser check also found two existing schema validation mismatches. Emp
 
 ## Shared typography and city landmarks
 
-Discover and voice-room headings share the Inter title scale. Room cards, voice tiles, chat and the mini player use the same text-size tokens. The mobile voice previews use the default Light Purple appearance, and the browser regression check confirms that selecting Dark Purple changes the palette while preserving type sizes.
+Discover and voice-room headings use Inter, with a smaller title in the compact room header. The mobile voice previews use the default Light Purple appearance, and the browser regression check confirms that selecting Dark Purple changes the palette while preserving type sizes.
 
 The eight Junctions use original generated landmark illustrations served as 320 px WebP thumbnails. Hyderabad uses Charminar, Bangalore uses Vidhana Soudha, Chennai uses Kapaleeshwarar Temple, Mumbai uses the Gateway of India, Delhi uses India Gate, Kolkata uses Victoria Memorial, Pune uses Shaniwar Wada, and Vizag uses Kailasagiri. The client resolves existing city image URLs across Discovery, Explorer and room previews. Custom covers retain their existing URLs.
+
+## Compact room rosters and chat alerts
+
+Discovery cards use 16–17px room titles, 13px descriptions and 12px counts, with up to three avatar illustrations from the live public catalog. The preview includes avatar choices only, and protected rooms omit them.
+
+Inside a Junction, compact cards group people who have joined shared voice above people who are still in the room outside shared voice. Muting keeps a participant in voice. People in another shared voice space have a separate status, and private matches are excluded from the shared roster.
+
+While a Junction is open, incoming room messages from other participants use the in-app message popup. Selecting the popup opens the room chat. Previews follow account settings, and Do Not Disturb suppresses the alert.

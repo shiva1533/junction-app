@@ -60,6 +60,7 @@ export function realtime(server: HttpServer, presence: PresenceService) {
     snapshot: (id, state) => io.to(id).emit('webrtc:peers', state),
     reaction: (id, event) => io.to(id).emit('room:quick-reaction', event),
     revoked: (id, state) => io.to(id).emit('webrtc:revoked', state),
+    rosterChanged: roomId => broadcast(roomId),
   });
   const matching = createMatching((id, state) => io.to(id).emit('match:state', state), voice.endMatch);
   let blockRevision = 0;
@@ -71,7 +72,8 @@ export function realtime(server: HttpServer, presence: PresenceService) {
     }
     throw new AppError(409, 'SOCIAL_CHANGED', 'Voice access changed. Please retry.');
   }
-  const broadcast = (roomId: string) => io.to(channel(roomId)).emit('room:participants', { roomId, participants: presence.participants(roomId) });
+  const roomRoster = (roomId: string) => ({ roomId, participants: presence.participants(roomId), voiceGuestIds: voice.participants(roomId) });
+  const broadcast = (roomId: string) => io.to(channel(roomId)).emit('room:participants', roomRoster(roomId));
   const departed = (roomId: string, guest: Guest) => {
     io.to(channel(roomId)).emit('room:user-left', { roomId, guest });
     broadcast(roomId);
@@ -227,7 +229,7 @@ export function realtime(server: HttpServer, presence: PresenceService) {
       if (presence.join(socket.id, roomId)) {
         io.to(channel(roomId)).emit('room:user-joined', { roomId, guest });
         broadcast(roomId);
-      }
+      } else socket.emit('room:participants', roomRoster(roomId));
       return presence.participants(roomId);
     }));
     listen('room:leave', roomInput, 15, async ({ roomId }, guest) => {

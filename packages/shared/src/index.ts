@@ -86,6 +86,7 @@ export type Ack<T> = { ok: true; data: T } | { ok: false; error: { code: string;
 export type Junction = {
   slug: string; city: string; name: string; description: string; category: string; image: string;
   online: number; voice: number | null; lastActivityAt: string | null; createdAt?: string; full?: boolean;
+  onlineAvatars?: Guest['avatar'][];
   topic?: string;
   kind?: 'custom' | 'direct' | 'group'; visibility?: 'public' | 'private'; capacity?: number; language?: string;
   protected?: boolean; theme?: typeof roomThemes[number]; owner?: boolean; canModerate?: boolean;
@@ -166,7 +167,7 @@ export type ServerEvents = {
   'webrtc:signal': (event: { to: string; from: string; signal: z.infer<typeof voiceSignal>['signal'] }) => void;
   'webrtc:revoked': (event: { peerId: string; message: string }) => void;
   'match:state': (state: MatchState) => void;
-  'room:participants': (event: { roomId: string; participants: Guest[] }) => void;
+  'room:participants': (event: { roomId: string; participants: Guest[]; voiceGuestIds?: string[] }) => void;
   'room:user-joined': (event: { roomId: string; guest: Guest }) => void;
   'room:user-left': (event: { roomId: string; guest: Guest }) => void;
   'message:new': (message: Message) => void;

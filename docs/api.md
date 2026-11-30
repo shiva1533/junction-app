@@ -22,7 +22,7 @@ Routes are under `/api/v1`. Errors have the shape `{ error: { code, message } }`
 | PUT or DELETE /account/photo/:kind | Bearer | Uploads fixed-length RGB pixels or removes the current image. Kinds are `avatar` and `cover`. |
 | GET /profile-images/:id | Public | Returns a canonical PNG if the image ID still belongs to an active profile. |
 | POST /account/feedback | Bearer | Saves a feedback note of 5–1000 characters for the Junction team. |
-| GET /junctions | Public | Returns up to 120 active public rooms and global authenticated presence. Use the returned slug in `after` to read the next page. |
+| GET /junctions | Public | Returns up to 120 active public rooms and global authenticated presence. Each room has an `onlineAvatars` array with up to three active avatar choices. Password-protected rooms return an empty array. Use the returned slug in `after` to read the next page. |
 | GET /junctions/random | Public or optional bearer | Returns an eligible public room, excluding password-protected rooms and community rooms at capacity. Optional `exclude` skips the current slug. A bearer also excludes the caller's active room bans. |
 | GET /junctions/:id | Public | Returns one active Junction by slug. |
 | POST /junctions/:id/join | Bearer | Persists membership. Client then joins the socket room. |

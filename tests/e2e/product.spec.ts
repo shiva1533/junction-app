@@ -53,8 +53,8 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
   const guest = { guestId: '3f366c3d-1111-4333-a54d-54e97a12fe11', nickname: 'Room Guest', avatar: 'moon',
     appearance: { mode: 'Light', accent: 'Violet', chatBackground: 'Dots', seasonal: false } };
   const room = { slug: 'hyderabad', name: 'Hyderabad Junction', city: 'Hyderabad', category: 'Hangout', description: 'Meet new people.',
-    image: '/cities/hyderabad.svg', online: 1, voice: 1 };
-  const destination = { ...room, slug: 'pune', name: 'Pune Junction', city: 'Pune', online: 0, voice: 0 };
+    image: '/cities/hyderabad.svg', online: 1, voice: 1, onlineAvatars: ['moon'] };
+  const destination = { ...room, slug: 'pune', name: 'Pune Junction', city: 'Pune', online: 0, voice: 0, onlineAvatars: [] };
   const blockedRoom = { ...room, slug: 'blocked-fixture', name: 'Restricted Junction' };
   const sender = { guestId: '3f366c3d-2222-4333-a54d-54e97a12fe11', nickname: 'Room Friend', avatar: 'wave' };
   const thread = { id: 'dm-room-friends', name: 'Room Friends', kind: 'group', members: [guest, sender], unread: 2, avatar: 'wave', owner: false, muted: false };
@@ -192,10 +192,21 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
     const toggle = page.getByRole('button', { name: 'Chat', exact: true });
     const composer = page.getByRole('textbox', { name: 'Message' });
     await expect(voice).toBeVisible();
-    await expect(page.locator('.voice-people')).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'In voice' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Accept and enable voice' }).click();
     await expect(page.getByText('1 in voice', { exact: true })).toBeVisible();
     await expect(page.getByText('Room Guest (you)')).toBeVisible();
+    const roster = { roomId: room.slug, participants: [guest, sender] };
+    const inVoice = page.getByRole('region', { name: 'In voice' });
+    const listening = page.getByRole('region', { name: 'Listening' });
+    socket.emit(roomSocket, 'room:participants', { ...roster, voiceGuestIds: [guest.guestId] });
+    await expect(listening.getByRole('button', { name: sender.nickname })).toBeVisible();
+    expect((await listening.boundingBox())!.y).toBeGreaterThan((await inVoice.boundingBox())!.y);
+    socket.emit(roomSocket, 'room:participants', { ...roster, voiceGuestIds: [guest.guestId, sender.guestId] });
+    await expect(inVoice.getByRole('button', { name: sender.nickname })).toBeVisible();
+    await expect(listening).toHaveCount(0);
+    socket.emit(roomSocket, 'room:participants', { ...roster, voiceGuestIds: [guest.guestId] });
+    await expect(listening.getByRole('button', { name: sender.nickname })).toBeVisible();
     await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(252, 251, 255)');
     if (!desktop) {
       const mic = await page.getByRole('button', { name: 'Unmute microphone' }).boundingBox();
@@ -203,7 +214,7 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
       expect(Math.abs(mic!.y - leave!.y)).toBeLessThan(2);
     }
     await expect(page.getByRole('heading', { name: 'Hyderabad Junction' })).toHaveCSS('font-family', /Inter/);
-    const roomTitleFont = await page.getByRole('heading', { name: 'Hyderabad Junction' }).evaluate(element => getComputedStyle(element).fontSize);
+    await expect(page.getByRole('heading', { name: 'Hyderabad Junction' })).toHaveCSS('font-size', desktop ? '20px' : '16px');
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     await page.screenshot({ path: test.info().outputPath('light-room.png') });
     await expect(page.getByRole('navigation', { name: 'Discovery navigation' })).toBeHidden();
@@ -218,7 +229,7 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
     const title = page.getByRole('heading', { name: 'Explore Rooms.' });
     const titleFont = await title.evaluate(element => getComputedStyle(element).fontSize);
     const miniFont = await mini.locator('strong').evaluate(element => getComputedStyle(element).fontSize);
-    expect(titleFont).toBe(roomTitleFont);
+    await expect(page.locator('.compact-room-avatars .avatar-moon').first()).toBeVisible();
     await page.locator('html').evaluate(root => { root.dataset.mode = 'Dark'; });
     await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(15, 13, 24)');
     await expect(title).toHaveCSS('font-size', titleFont);
@@ -407,8 +418,14 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
     else await chat.getByRole('button', { name: 'Close chat' }).click();
     await expect(chat).toBeHidden();
     await expect(voice).toBeVisible();
-    socket.emit(roomSocket, 'message:new', message(31, 'Arrived while closed'));
-    await toggle.click();
+    const roomMessage = { ...message(31, 'Arrived while closed'), sender, createdAt: new Date().toISOString() };
+    socket.emit(roomSocket, 'message:new', roomMessage);
+    socket.emit(roomSocket, 'message:new', roomMessage);
+    const roomAlert = alerts.getByRole('button', { name: /Room Friend.*Arrived while closed/ });
+    await expect(roomAlert).toBeInViewport();
+    await expect(alerts.getByLabel('2 new messages')).toHaveCount(0);
+    await roomAlert.click();
+    await expect(roomAlert).toHaveCount(0);
     await expect(composer).toHaveValue('Draft survives');
     await expect(chat.getByText('Arrived while closed', { exact: true })).toBeAttached();
     await expect.poll(() => list.evaluate(node => node.scrollTop)).toBe(80);
@@ -419,6 +436,7 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
     await page.getByRole('button', { name: 'Send message' }).click();
     await expect(chat.getByText('Draft survives', { exact: true })).toHaveCount(1);
     await expect(chat.getByText('Draft survives', { exact: true })).toBeInViewport();
+    await expect(alerts.getByRole('button', { name: /Draft survives/ })).toHaveCount(0);
     const sent = chat.locator('.message').filter({ hasText: 'Draft survives' });
     const actions = sent.getByLabel('Message actions', { exact: true });
     await actions.focus();
@@ -513,6 +531,10 @@ test('purple discovery, account tabs and optional guest entry at the project vie
   await page.getByLabel('Sort Junctions').selectOption('Most Voice Participants');
   await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(252, 251, 255)');
   await expect(page.locator('.junction-card')).toHaveCount(2);
+  const firstCard = page.locator('.junction-card').first();
+  await expect(firstCard.locator('.compact-room-title')).toHaveCSS('font-size', mobileNav === 'link' ? '16px' : '17px');
+  await expect(firstCard.locator('.compact-room-description')).toHaveCSS('font-size', '13px');
+  await expect(firstCard.locator('.compact-room-counts')).toHaveCSS('font-size', '12px');
   await expect(page.getByRole('button', { name: 'Join Random' })).toHaveCSS('background-color', 'rgb(112, 41, 217)');
   if (mobileNav === 'link') await page.setViewportSize({ width: 390, height: 760 });
   const art = page.locator('.junction-card img').first();

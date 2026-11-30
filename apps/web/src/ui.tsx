@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react';
-import { ArrowRight, AudioLines, Building2, CircleAlert, Headphones, LoaderCircle, MapPin, Star, X } from 'lucide-react';
+import { ArrowRight, AudioLines, Building2, CircleAlert, Headphones, LoaderCircle, MapPin, Star, Users, X } from 'lucide-react';
 import { Link } from 'react-router';
 import { avatars, profile, type Guest, type Junction } from '@junction/shared';
 import { errorText, identity, profileImageUrl, saveProfile } from './api';
@@ -116,14 +116,20 @@ export function JunctionCard({ room, join, details, disabled, favorite, onFavori
       <h3><button type="button" className="compact-room-title" onClick={details}
         aria-label={'Details for ' + room.name}>{room.name}</button></h3>
       {room.description && <p className="compact-room-description">{room.description}</p>}
+      <div className="compact-room-counts">
+        {!!room.onlineAvatars?.length && <span className="compact-room-avatars" aria-hidden="true">
+          {room.onlineAvatars.map((avatar, index) => <Avatar key={index} avatar={avatar}/>)}
+        </span>}
+        {!!room.online && <span><Users size={13} aria-hidden="true"/>{room.online} here</span>}
+        <span data-active={!!room.voice}><Headphones size={13} aria-hidden="true"/>{typeof room.voice === 'number' ? room.voice + ' in voice' : 'Voice unavailable'}</span>
+      </div>
       {favorite !== undefined && <Button type="button" className="favorite-button" aria-pressed={favorite} disabled={!onFavorite}
         aria-label={(favorite ? 'Remove favorite ' : 'Save favorite ') + room.name} onClick={onFavorite}><Star size={16}/></Button>}
     </div>
     <footer className="compact-room-footer">
-      <div className="compact-room-counts">
-        <span><i className={room.online ? 'live-dot' : 'idle-dot'} aria-hidden="true"/>{room.online} online</span>
-        <span><Headphones size={14} aria-hidden="true"/>{typeof room.voice === 'number' ? room.voice + ' in voice' : 'Voice unavailable'}</span>
-      </div>
+      <span className="compact-room-online" data-active={!!room.online}>
+        <i className={room.online ? 'live-dot' : 'idle-dot'} aria-hidden="true"/>{room.online} online
+      </span>
       <Button className="join-button" onClick={join} disabled={disabled || room.full}
         aria-label={room.full ? room.name + ' is full' : 'Join ' + room.name}>
         {room.full ? 'Room full' : <>Join <ArrowRight size={14} aria-hidden="true"/></>}

@@ -9,12 +9,15 @@
 }
 
 .room-shell { position: relative; background: var(--page); }
-.room-header { gap: 8px; flex-wrap: nowrap; z-index: 2; padding-bottom: 14px; }
-.room-header h1 { font-size: var(--type-page-title); line-height: 1.14; }
+.room-header { gap: 8px; flex-wrap: nowrap; z-index: 2; padding-bottom: 10px; }
+.room-header .room-heading { display: flex; align-items: center; gap: 9px; }
+.room-heading-copy { min-width: 0; }
+.room-heading-image { flex: none; width: 36px; height: 36px; object-fit: cover; border-radius: 9px; }
+.room-header h1 { font-size: clamp(1rem, 1.7vw, 1.25rem); line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .room-heading-meta, .room-voice-status, .room-voice-status > span, .voice-connection, .chat-connection {
   min-width: 0; display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
 }
-.room-heading-meta { color: var(--muted); margin-top: 6px; font-size: var(--type-meta); gap: 3px 10px; }
+.room-heading-meta { color: var(--muted); margin-top: 3px; font-size: .6875rem; gap: 3px 8px; }
 .room-heading-meta > span { color: var(--brand); }
 .room-voice-status { gap: 3px 10px; }
 .room-header-actions { display: flex; align-items: center; gap: 3px; }
@@ -105,6 +108,26 @@
 .voice-alone { margin-inline: auto; color: var(--muted); max-width: 37ch; text-align: center; font-size: var(--type-body); text-wrap: balance; }
 .room-workspace .match-controls { padding-top: 0; }
 
+.room-workspace .voice-panel:has(.room-roster) { padding: clamp(10px, 2vw, 18px); }
+.room-workspace .voice-panel:has(.room-roster) .panel-heading h2 { font-size: .9375rem; }
+.room-workspace .room-roster { align-content: start; gap: 14px; padding-block: 4px; }
+.room-roster h3 { color: var(--muted); font-size: .75rem; font-weight: 650; margin-bottom: 7px; }
+.room-workspace .room-roster .voice-people { justify-content: start; grid-template-columns: repeat(auto-fill, minmax(min(135px, 47%), 1fr)); gap: 9px; }
+.room-workspace .room-roster .voice-people[data-count] .person-tile, .room-workspace .room-roster .person-tile {
+  grid-column: auto; grid-template-rows: auto; align-content: center; width: 100%; min-height: 116px;
+  padding: 8px 5px; gap: 5px; border-radius: 13px; font-size: .8125rem; line-height: 1.2;
+}
+.room-workspace .room-roster .voice-people .avatar { width: 52px; height: 52px; border-radius: 50%; font-size: 1.4rem; }
+.room-roster .participant-profile { gap: 4px; }
+.room-roster .voice-badges, .room-roster .voice-alone { font-size: .6875rem; }
+.room-roster .voice-badges { gap: 4px; }
+.room-workspace .room-roster .listening-people .person-tile { min-height: 90px; }
+.room-workspace .room-roster .listening-people .avatar { width: 36px; height: 36px; font-size: 1.05rem; }
+.room-roster .voice-alone { margin-inline: 0; text-align: start; }
+.room-roster .voice-alone .button { font-size: .75rem; min-height: 38px; }
+@media (max-width: 767px) {
+  .room-workspace .room-roster .voice-people { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .room-toolbar { border: 0; padding-top: 9px; }
 .room-toolbar .voice-controls { gap: 5px; justify-content: center; flex-wrap: wrap; background: transparent; }
 .room-toolbar .voice-controls .button { min-height: 44px; padding-inline: clamp(8px, 1vw, 14px); gap: 6px; font-size: .8rem; border-color: transparent; }

@@ -124,7 +124,10 @@ export function createApp(moderators?: ReadonlySet<string>) {
     const rows = await Junctions.find({ ...publicActive(), ...(after ? { slug: { $gt: after } } : {}) })
       .sort({ slug: 1 }).limit(121).lean();
     const rooms = rows.slice(0, 120);
-    res.json({ rooms: rooms.map(room => serializeRoom(room)), online: presence.count(),
+    res.json({ rooms: rooms.map(room => ({
+      ...serializeRoom(room),
+      onlineAvatars: room.protected ? [] : presence.participants(room.slug).slice(0, 3).map(person => person.avatar),
+    })), online: presence.count(),
       nextCursor: rows.length > rooms.length ? rooms.at(-1)?.slug : null });
   });
   api.get('/junctions/random', secureLimiter, async (req, res) => {

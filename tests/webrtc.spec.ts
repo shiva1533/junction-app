@@ -16,10 +16,11 @@ function setup(peers = 4, spaces = 2, total = 8) {
   const snapshot = vi.fn();
   const revoked = vi.fn();
   const reaction = vi.fn();
-  const voice = createVoice({ peers, spaces, total, timeoutMs: 3000 }, { snapshot, revoked, reaction });
+  const rosterChanged = vi.fn();
+  const voice = createVoice({ peers, spaces, total, timeoutMs: 3000 }, { snapshot, revoked, reaction, rosterChanged });
   const reserve = (id: string, roomId = 'hyderabad', person = guest(id)) => voice.join(id, roomId, person, () => false);
   const ready = (id: string, roomId?: string, person?: Guest) => voice.ready(id, reserve(id, roomId, person).ownPeerId);
-  return { voice, reserve, ready, snapshot, revoked, reaction };
+  return { voice, reserve, ready, snapshot, revoked, reaction, rosterChanged };
 }
 afterEach(() => {
   vi.useRealTimers();
@@ -33,6 +34,23 @@ it('allocates the fifth peer to another space and counts only confirmed membersh
   expect(reservation.space).toBe(2);
   expect(voice.count('hyderabad')).toBe(4);
   expect(voice.ready('five', reservation.ownPeerId).peers).toHaveLength(1);
+});
+
+it('reports shared voice participants across spaces without including private matches or unconfirmed slots', () => {
+  const { voice, ready, reserve, rosterChanged } = setup(1);
+  const first = guest('First');
+  const second = guest('Second');
+  ready('one', 'hyderabad', first);
+  const pending = reserve('two', 'hyderabad', second);
+  const privatePeer = voice.join('match', 'hyderabad', guest('Match'), () => false, 'match-id');
+  voice.ready('match', privatePeer.ownPeerId);
+  expect(voice.participants('hyderabad')).toEqual([first.guestId]);
+  expect(rosterChanged).toHaveBeenCalledTimes(1);
+  voice.ready('two', pending.ownPeerId);
+  expect(voice.participants('hyderabad')).toEqual([first.guestId, second.guestId]);
+  voice.remove('one');
+  expect(voice.participants('hyderabad')).toEqual([second.guestId]);
+  expect(rosterChanged.mock.calls).toEqual([['hyderabad'], ['hyderabad'], ['hyderabad']]);
 });
 
 it('enforces both capacity ceilings and one voice session per guest, including duplicate joins', () => {

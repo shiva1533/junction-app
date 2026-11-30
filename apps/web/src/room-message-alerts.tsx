@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { create } from 'zustand';
 import { X } from 'lucide-react';
-import type { MessageNotice } from '@junction/shared';
+import type { Message, MessageNotice } from '@junction/shared';
+import { identity } from './api';
 import { Avatar, Button } from './ui';
 
-type Alert = MessageNotice & { count: number; expires: number };
+type AlertMessage = Omit<MessageNotice, 'kind'>;
+type Alert = AlertMessage & { count: number; expires: number };
 type Scope = { roomId: string; guestId: string };
 export const roomMessageNotices = create<{
   scope?: Scope; reading?: string; suppressed: boolean; alerts: Alert[];
@@ -14,7 +16,7 @@ export function dismissConversation(roomId: string) {
   roomMessageNotices.setState(state => ({ alerts: state.alerts.filter(item => item.roomId !== roomId) }));
 }
 
-export function canReceiveRoomNotice(event: MessageNotice, guestId: string) {
+export function canReceiveRoomNotice(event: AlertMessage, guestId: string) {
   const { scope, reading, suppressed } = roomMessageNotices.getState();
   return scope?.guestId === guestId && !suppressed && reading !== event.roomId &&
     !!event.sender && event.sender.guestId !== guestId && Date.now() - Date.parse(event.createdAt) < 30_000 &&
@@ -35,7 +37,21 @@ export async function claimRoomNotice(guestId: string, messageId: string) {
   return navigator.locks?.request ? navigator.locks.request(key, claim).catch(() => claim()) : claim();
 }
 
-export function showRoomNotice(event: MessageNotice) {
+export function notifyLiveRoomMessage(message: Message, guestId: string) {
+  if (message.deleted) return;
+  const event = { id: message.id, roomId: message.roomId, sender: message.sender,
+    createdAt: message.createdAt, preview: [...message.content].slice(0, 140).join('') };
+  const visible = () => {
+    const guest = identity.getState().session?.guest;
+    return guest?.guestId === guestId && !guest.notifications?.doNotDisturb &&
+      roomMessageNotices.getState().scope?.roomId === event.roomId && canReceiveRoomNotice(event, guestId);
+  };
+  if (visible()) void claimRoomNotice(guestId, event.id).then(claimed => {
+    if (claimed && visible()) showRoomNotice(event);
+  });
+}
+
+export function showRoomNotice(event: AlertMessage) {
   const active = roomMessageNotices.getState().alerts.filter(alert => alert.expires > Date.now());
   const previous = active.find(alert => alert.roomId === event.roomId);
   const latest = previous && Date.parse(previous.createdAt) > Date.parse(event.createdAt) ? previous : event;
@@ -64,8 +80,8 @@ export function RoomMessageAlerts({ roomId, guestId, reading, suppressed, previe
   }, [reading, suppressed]);
   const next = alerts[0]?.roomId;
   useEffect(() => {
-    setAnnouncement(next ? 'New conversation message' : '');
-  }, [next]);
+    setAnnouncement(next ? (next === roomId ? 'New room chat message' : 'New conversation message') : '');
+  }, [next, roomId]);
   useEffect(() => {
     if (!alerts.length) return;
     const expiry = Math.min(...alerts.map(alert => alert.expires));

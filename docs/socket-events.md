@@ -6,7 +6,7 @@ The client supplies `auth.token` on handshake. Client payloads use the Junction 
 | --- | --- | --- |
 | room:join | Client to server | Requires REST membership. Acknowledges the unique guest roster. |
 | room:leave | Client to server | Removes this socket from the room. Use the REST route for a full guest membership leave. |
-| room:participants | Server to room | Current deduplicated roster. |
+| room:participants | Server to room | Current deduplicated room roster and `voiceGuestIds` for ready participants across shared voice spaces. Updates on room or shared voice entry and exit. Private matches are excluded from `voiceGuestIds`. |
 | room:user-joined | Server to room | First socket for a guest joins. |
 | room:user-left | Server to room | Last socket for a guest leaves. |
 | message:send | Client to server | Persists a message and acknowledges its canonical record. |

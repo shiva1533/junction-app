@@ -4,6 +4,7 @@ import { io, type Socket } from 'socket.io-client';
 import { defaultNotifications, type Ack, type ClientEvents, type Guest, type History, type Message, type OwnProfile, type ServerEvents } from '@junction/shared';
 import { applyOwnProfile, authorized, errorText, identity, refresh, socketUrl } from './api';
 import { clearFriendNotice, notificationsAllowed, notify, useFriendNotice } from './account-preferences';
+import { notifyLiveRoomMessage } from './room-message-alerts';
 
 export type ChatSocket = Socket<ServerEvents, ClientEvents>;
 export type Draft = { roomId: string; clientMessageId: string; content: string; replyTo?: string };
@@ -13,13 +14,14 @@ export function outcome<T>(ack: Ack<T>) {
   return ack.data;
 }
 
-export function useChat(roomId: string, eligible: boolean) {
+export function useChat(roomId: string, eligible: boolean, roomAlerts = false) {
   const cache = useQueryClient();
   const guestId = identity(state => state.session?.guest.guestId);
   const token = identity(state => state.session?.accessToken);
   const expiresAt = identity(state => state.session?.expiresAt);
   const [messages, setMessages] = useState<Message[]>([]);
   const [participants, setParticipants] = useState<Guest[]>([]);
+  const [voiceGuestIds, setVoiceGuestIds] = useState<string[]>([]);
   const [voiceSocket, setVoiceSocket] = useState<ChatSocket | null>(null);
   const [pending, setPending] = useState<Pending[]>([]);
   const [typing, setTyping] = useState<Guest[]>([]);
@@ -104,7 +106,7 @@ export function useChat(roomId: string, eligible: boolean) {
     socket.on('room:removed', event => {
       if (event.roomId !== roomId) return;
       generation++;
-      setConnected(false); setParticipants([]); setVoiceSocket(null); setMessages([]); setPending([]); setCursor(null); setRemoved(true);
+      setConnected(false); setParticipants([]); setVoiceGuestIds([]); setVoiceSocket(null); setMessages([]); setPending([]); setCursor(null); setRemoved(true);
       socket.disconnect();
       setError('You no longer have access to this room.');
     });
@@ -118,6 +120,7 @@ export function useChat(roomId: string, eligible: boolean) {
       generation++;
       setConnected(false);
       setParticipants([]);
+      setVoiceGuestIds([]);
       setVoiceSocket(null);
       setTyping([]);
       setActivity(null);
@@ -164,8 +167,16 @@ export function useChat(roomId: string, eligible: boolean) {
       setError('Chat connection failed. ' + (failure.message === 'SESSION_REQUIRED' ? 'Recovering your guest session…' : 'Retry or check your connection.'));
       if (failure.message === 'SESSION_REQUIRED') void refresh().catch(problem => setError(errorText(problem)));
     });
-    socket.on('room:participants', event => { if (event.roomId === roomId) setParticipants(event.participants); });
-    socket.on('message:new', message => { if (message.roomId === roomId) merge([message]); });
+    socket.on('room:participants', event => {
+      if (event.roomId !== roomId) return;
+      setParticipants(event.participants);
+      setVoiceGuestIds(event.voiceGuestIds ?? []);
+    });
+    socket.on('message:new', message => {
+      if (message.roomId !== roomId || (message.generation ?? 0) < (chatGeneration.current ?? 0)) return;
+      merge([message]);
+      if (roomAlerts && guestId) notifyLiveRoomMessage(message, guestId);
+    });
     socket.on('message:reaction', message => { if (message.roomId === roomId) merge([message]); });
     socket.on('message:updated', message => { if (message.roomId === roomId) merge([message]); });
     socket.on('room:reset', event => { if (event.roomId === roomId) setGeneration(event.generation); });
@@ -187,7 +198,7 @@ export function useChat(roomId: string, eligible: boolean) {
       if (current.current === socket) current.current = null;
       offline();
     };
-  }, [eligible, token, endpoint, roomId, revision, merge, setGeneration, guestId, cache]);
+  }, [eligible, token, endpoint, roomId, revision, merge, setGeneration, guestId, cache, roomAlerts]);
 
   async function transmit(message: Draft) {
     setPending(previous => [...previous.filter(value => value.clientMessageId !== message.clientMessageId), { ...message, failed: false }]);
@@ -202,7 +213,7 @@ export function useChat(roomId: string, eligible: boolean) {
     }
   }
   return {
-    messages, profiles, pending, participants, voiceSocket, connected, typing, error, cursor, loading, transmit, roomReset, socialUnread, removed,
+    messages, profiles, pending, participants, voiceGuestIds, voiceSocket, connected, typing, error, cursor, loading, transmit, roomReset, socialUnread, removed,
     readSocial: clearFriendNotice,
     activity: activityEnabled && !preferences.doNotDisturb ? activity : null, activityEnabled, savingActivity, dismissActivity: () => setActivity(null),
     toggleActivity: async () => {

@@ -9,7 +9,7 @@ import { AccountMenu } from './discovery';
 import { FriendsDialog, GuestSocialDialog, ModerationDialog, ReportGuest } from './social';
 import { ManageRoom } from './custom-rooms';
 import { JunctionExplorer, catalogKey, loadCatalog } from './junction-explorer';
-import { RoomMessageAlerts } from './room-message-alerts';
+import { dismissConversation, RoomMessageAlerts } from './room-message-alerts';
 import { useSettingsOpen } from './account-preferences';
 import { forgetExit, queueRoomLeave, rememberExit, trackRoomLeave, wasExited } from './room-exits';
 import { Avatar, Button, Dialog, Disclosure, Input, Logo, Notice, ProfileDialog, Spinner, Toast } from './ui';
@@ -349,6 +349,17 @@ function RoomContent({ visit, visible, recovering, recoveryError, retry, miniAbo
   useEffect(() => {
     if (visible && new URLSearchParams(currentLocation.search).has('manage')) setManage(true);
   }, [visible, currentLocation.key, currentLocation.search]);
+  function openChat() {
+    dismissConversation(roomId);
+    if (matchMedia('(max-width: 767px)').matches) {
+      if (!chatOpen) { setChatOpen(true); return; }
+    } else if (tabletChatHidden) {
+      setTabletChatHidden(false);
+      requestAnimationFrame(() => chatSidebar.current?.querySelector('input')?.focus());
+      return;
+    }
+    chatSidebar.current?.querySelector('input')?.focus();
+  }
   const [invite] = useState(() => new URLSearchParams(visit.hash.slice(1)).get('invite') ?? undefined);
   const custom = roomId.startsWith('r-');
   const moderation = useQuery({ queryKey: ['moderation-access', guestId], enabled: !!guestId,
@@ -356,7 +367,7 @@ function RoomContent({ visit, visible, recovering, recoveryError, retry, miniAbo
   const room = useQuery({ queryKey: ['room', roomId, guestId], queryFn: () => guestId
     ? authorized<Junction>('/junctions/' + roomId) : request<Junction>('/junctions/' + roomId), retry: false, enabled: !recovering });
   const discovery = useQuery({ queryKey: catalogKey, queryFn: loadCatalog, staleTime: 15_000, retry: false });
-  const chat = useChat(roomId, joined && !!guestId && !leaving);
+  const chat = useChat(roomId, joined && !!guestId && !leaving, true);
   const canJoin = custom || room.isSuccess;
   useEffect(() => { if (chat.removed && !visible) onRelease(); }, [chat.removed, visible, onRelease]);
   useEffect(() => {
@@ -500,9 +511,12 @@ function RoomContent({ visit, visible, recovering, recoveryError, retry, miniAbo
         <Button className="room-nav-toggle" aria-label="Toggle Junction navigation" aria-expanded={navOpen} aria-controls="room-navigation"
           onClick={() => setNavOpen(open => !open)}><Menu size={19}/></Button>
         <Link className="button room-icon-button room-minimize" to="/" aria-label="Back to Discover" title="Back to Discover"><ChevronLeft size={19}/></Link>
-        <div className="room-heading"><h1 tabIndex={-1}>{room.data?.name ?? 'Junction'}</h1>
+        <div className="room-heading">
+          {room.data?.image && <img className="room-heading-image" src={junctionArtwork(room.data.image)} alt="" width={36} height={36}/>}
+          <div className="room-heading-copy"><h1 tabIndex={-1} title={room.data?.name}>{room.data?.name ?? 'Junction'}</h1>
           <div className="room-heading-meta">{room.data && <span>{room.data.city}{room.data.kind === 'custom' && ' · ' + room.data.category}</span>}
             <div className="room-voice-status" ref={setStatusTarget}/></div>
+          </div>
         </div>
         <div className="room-header-actions">
           {joined && <Button className="room-icon-button" aria-label="Explore Junctions" title="Explore Junctions" onClick={event => {
@@ -545,7 +559,7 @@ function RoomContent({ visit, visible, recovering, recoveryError, retry, miniAbo
           {chat.activity && <div className="room-activity" role="status"><span>{chat.activity.nickname} joined the Junction.</span>
             <Button aria-label="Dismiss room activity" onClick={chat.dismissActivity}><X size={15}/></Button></div>}
           <VoiceBoundary><Suspense fallback={<Spinner label="Loading voice controls"/>}>
-            <RoomVoice roomId={roomId} socket={leaving ? null : chat.voiceSocket} guest={guest} openProfile={setSocial}
+            <RoomVoice roomId={roomId} socket={leaving ? null : chat.voiceSocket} guest={guest} openProfile={setSocial} participants={chat.participants} voiceGuestIds={chat.voiceGuestIds}
               toolbarTarget={toolbarTarget} statusTarget={statusTarget} matchTarget={matchTarget} onPublishing={setPublishing}
               minimized={!visible} roomName={room.data?.name ?? 'Junction'} miniAboveDock={miniAboveDock} onVoiceChanged={onVoiceChanged}
               aloneAction={room.data && room.data.visibility !== 'private' && <Button onClick={() => setInviteOpen(true)}>Invite someone</Button>}/>
@@ -555,9 +569,9 @@ function RoomContent({ visit, visible, recovering, recoveryError, retry, miniAbo
       {joined && guest && <footer className="room-toolbar">
         <div className="room-voice-toolbar" ref={setToolbarTarget}/>
         <button ref={chatToggle} type="button" className="button room-chat-toggle mobile-chat-toggle" aria-expanded={chatOpen} aria-controls="room-live-chat"
-          onClick={() => chatOpen ? closeChat() : setChatOpen(true)}><MessageCircle size={17}/> <span>Chat</span></button>
+          onClick={() => chatOpen ? closeChat() : openChat()}><MessageCircle size={17}/> <span>Chat</span></button>
         <button ref={tabletChatToggle} type="button" className="button room-chat-toggle tablet-chat-toggle" aria-expanded={!tabletChatHidden}
-          aria-controls="room-live-chat" onClick={() => setTabletChatHidden(hidden => !hidden)}><MessageCircle size={17}/> Chat</button>
+          aria-controls="room-live-chat" onClick={() => tabletChatHidden ? openChat() : closeChat()}><MessageCircle size={17}/> Chat</button>
       </footer>}
     </div>
     {joined && guest && <aside ref={chatSidebar} id="room-live-chat" className="room-chat" aria-label="Room chat" onKeyDown={event => {
@@ -568,7 +582,7 @@ function RoomContent({ visit, visible, recovering, recoveryError, retry, miniAbo
     </aside>}
     {visible && joined && !leaving && guest && <RoomMessageAlerts roomId={roomId} guestId={guest.guestId} reading={readingConversation}
       suppressed={!!settingsOpen || !!guest.notifications?.doNotDisturb} previews={guest.notifications?.messagePreviews !== false}
-      open={setReadingConversation}/>}
+      open={id => id === roomId ? openChat() : setReadingConversation(id)}/>}
     {joined && !leaving && guest && readingConversation && <Suspense fallback={<Spinner label="Loading conversation"/>}>
       <ConversationOverlay guest={guest} id={readingConversation} close={() => {
         setReadingConversation(undefined);

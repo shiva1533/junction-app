@@ -14,8 +14,10 @@ import { junctionVoice } from './voice-session-state';
 
 type AudioOutputPicker = MediaDevices & { selectAudioOutput?: () => Promise<MediaDeviceInfo> };
 
-export default function RoomVoice({ roomId, socket, guest, openProfile, directCall = false, toolbarTarget, statusTarget, matchTarget, aloneAction, onPublishing, minimized = false, roomName, miniAboveDock, onVoiceChanged }: {
+export default function RoomVoice({ roomId, socket, guest, openProfile, participants, voiceGuestIds = [], directCall = false, toolbarTarget, statusTarget, matchTarget, aloneAction, onPublishing, minimized = false, roomName, miniAboveDock, onVoiceChanged }: {
   roomId: string; socket: ChatSocket | null; guest: Guest; openProfile: (guest: Guest) => void; directCall?: boolean;
+  participants?: Guest[];
+  voiceGuestIds?: string[];
   toolbarTarget?: HTMLElement | null;
   statusTarget?: HTMLElement | null;
   matchTarget?: HTMLElement | null;
@@ -235,6 +237,11 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, directCa
     : state?.connection ?? (wanted && (voiceAllowed || !settings && !failure) ? 'Connecting' : 'Voice off');
   const reachedVoice = status === 'Connected' || status === 'Listening';
   const voiceCount = state ? state.people.length + 1 : 0;
+  const localVoiceIds = new Set(state ? [guest.guestId, ...state.people.map(person => person.guestId)] : []);
+  const sharedVoiceIds = new Set(voiceGuestIds);
+  const otherVoice = participants?.filter(person => sharedVoiceIds.has(person.guestId) && !localVoiceIds.has(person.guestId)) ?? [];
+  const listeners = participants?.filter(person => !localVoiceIds.has(person.guestId) && !sharedVoiceIds.has(person.guestId)) ?? [];
+  const stageCount = voiceCount + otherVoice.length;
   const voiceStatus = <span className="voice-connection" role="status"><i className={reachedVoice ? 'live-dot' : 'idle-dot'} aria-hidden="true"/>{status}</span>;
   const matchButton = <Button disabled={!socket || junctionBusy} onClick={event => {
     const menu = event.currentTarget.closest('details');
@@ -304,7 +311,7 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, directCa
         {failure && <small className="voice-mini-error" role="alert">{failure}</small>}
       </section>, document.body)}
     {statusTarget && createPortal(<>
-      {state && <span><Headphones size={14} aria-hidden="true"/> {voiceCount} in voice</span>}{voiceStatus}
+      {stageCount > 0 && <span><Headphones size={14} aria-hidden="true"/> {stageCount} in voice</span>}{voiceStatus}
     </>, statusTarget)}
     {matchTarget && !!voiceAllowed && match.status === 'idle' && createPortal(matchButton, matchTarget)}
     {state?.screen && <ScreenStage key={state.screen.id} screen={state.screen} rate={state.metrics.screenKbps}
@@ -353,24 +360,40 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, directCa
       {state?.capture.video && state.capture.requestedAudio && !state.capture.audio &&
         <small className="screen-audio-state">The selected source did not provide display audio.</small>}
       {state && !state.playback && <Button className="primary" onClick={() => void mesh.current?.enableAudio()}>Enable Audio</Button>}
-      {state && <div className="voice-participants">
-        <div className="voice-people" data-count={voiceCount}>
-          <div className={state.speaking ? 'person-tile person-speaking' : 'person-tile'}><Avatar avatar={guest.avatar} photo={guest.photo}/>
+      {(state || otherVoice.length > 0 || listeners.length > 0) && <div className={'voice-participants' + (participants ? ' room-roster' : '')}>
+        {stageCount > 0 && <section aria-label="In voice">
+          {participants && <h3>In voice ({stageCount})</h3>}
+          <div className="voice-people" data-count={stageCount}>
+          {state && <div className={state.speaking ? 'person-tile person-speaking' : 'person-tile'}><Avatar avatar={guest.avatar} photo={guest.photo}/>
             <ReactionGlyph reaction={reactions.active[state.ownPeerId]}/>
             <span className="voice-person-name">{guest.nickname} <small>(you)</small></span>
             <div className="voice-badges">{state.microphone ? <Mic size={15} aria-label="Microphone on"/> : <MicOff size={15} aria-label="Microphone off"/>}
+              {participants && <span aria-hidden="true">{state.microphone ? 'Mic on' : 'Muted'}</span>}
               {state.hand && <Hand size={15} aria-label="Hand raised"/>}{state.speaking && <span className="sr-only">Speaking</span>}</div>
-          </div>
-          {state.people.map(person => <div key={person.peerId} className={person.speaking ? 'person-tile person-speaking' : 'person-tile'}>
+          </div>}
+          {state?.people.map(person => <div key={person.peerId} className={person.speaking ? 'person-tile person-speaking' : 'person-tile'}>
             <ReactionGlyph reaction={reactions.active[person.peerId]}/>
             <button className="participant-profile" onClick={() => openProfile(person)}><Avatar avatar={person.avatar} photo={person.photo}/>{person.nickname}</button>
             <span className={person.connection === 'connected' ? 'sr-only' : 'voice-peer-status'}>{person.connection === 'closed' ? 'Connection failed' : person.connection}</span>
             <div className="voice-badges">{person.microphone && person.connection === 'connected'
               ? <Mic size={15} aria-label="Microphone on"/> : <MicOff size={15} aria-label="Microphone off"/>}
+            {participants && person.connection === 'connected' && <span aria-hidden="true">{person.microphone ? 'Mic on' : 'Muted'}</span>}
             {person.hand && <Hand size={15} aria-label="Hand raised"/>}{person.speaking && <span className="sr-only">Speaking</span>}</div>
           </div>)}
-        </div>
-        {!directCall && !state.people.length && <div className="voice-alone"><p>You're the first one here.</p>{aloneAction}</div>}
+          {otherVoice.map(person => <div key={person.guestId} className="person-tile roster-status-tile">
+            <RosterProfile person={person} own={guest.guestId} open={openProfile}/>
+            <span className="voice-badges"><Headphones size={13} aria-hidden="true"/> Other voice space</span>
+          </div>)}
+          </div>
+        </section>}
+        {listeners.length > 0 && <section aria-label="Listening">
+          <h3>Listening ({listeners.length})</h3>
+          <div className="voice-people listening-people">{listeners.map(person => <div key={person.guestId} className="person-tile roster-status-tile">
+            <RosterProfile person={person} own={guest.guestId} open={openProfile}/>
+            <span className="voice-badges"><Headphones size={13} aria-hidden="true"/> In room</span>
+          </div>)}</div>
+        </section>}
+        {!directCall && state && stageCount === 1 && <div className="voice-alone"><p>You're the only one in voice.</p>{aloneAction}</div>}
       </div>}
       {!!voiceAllowed && (match.status !== 'idle' || directCall) && <div className="match-controls" aria-label="Private matching">
         {match.status === 'idle' && matchButton}
@@ -386,4 +409,10 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, directCa
     </section>
     {toolbarTarget === undefined ? toolbar : toolbarTarget && createPortal(toolbar, toolbarTarget)}
   </>;
+}
+
+function RosterProfile({ person, own, open }: { person: Guest; own: string; open: (person: Guest) => void }) {
+  const avatar = <Avatar avatar={person.avatar} photo={person.photo}/>;
+  return person.guestId === own ? <div className="participant-profile">{avatar}<span>{person.nickname} <small>(you)</small></span></div>
+    : <button type="button" className="participant-profile" onClick={() => open(person)}>{avatar}{person.nickname}</button>;
 }

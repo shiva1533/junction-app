@@ -75,6 +75,9 @@ describe.skipIf(!database)('real MongoDB REST and Socket.IO', () => {
     const a = await actor('Voice Alpha', room.roomId);
     const b = await actor('Voice Bravo', room.roomId);
     const c = await actor('Voice Charlie', city.roomId);
+    const catalog = await http.get(prefix + '/junctions').expect(200);
+    const preview = catalog.body.rooms.find((entry: { slug: string }) => entry.slug === room.roomId);
+    expect(preview).toMatchObject({ online: 2, voice: 2, onlineAvatars: ['moon', 'moon'] });
     const screen = await a.socket.timeout(3000).emitWithAck('screen:request', { peerId: a.peerId });
     if (!screen.ok) throw Error(screen.error.message);
     expect(await b.socket.timeout(3000).emitWithAck('screen:request', { peerId: b.peerId })).toMatchObject({ ok: false, error: { code: 'SCREEN_BUSY' } });
@@ -107,8 +110,10 @@ describe.skipIf(!database)('real MongoDB REST and Socket.IO', () => {
       .toMatchObject({ ok: false, error: { code: 'VOICE_RESTRICTED' } });
     const d = await actor('Voice Delta', room.roomId);
     const departed = new Promise(resolve => a.socket.once('webrtc:peers', resolve));
+    const roster = new Promise<Parameters<ServerEvents['room:participants']>[0]>(resolve => a.socket.once('room:participants', resolve));
     d.socket.disconnect();
     expect(await departed).toMatchObject({ peers: [expect.objectContaining({ peerId: a.peerId })] });
+    expect(await roster).toMatchObject({ roomId: room.roomId, voiceGuestIds: [a.session.guest.guestId] });
     b.socket.disconnect();
     a.socket.disconnect();
     c.socket.disconnect();

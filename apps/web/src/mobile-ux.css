@@ -71,7 +71,10 @@
   position: absolute; grid-area: workspace; z-index: 3; inset: auto 12px 14px auto;
   display: grid; gap: 6px; width: min(340px, calc(100% - 24px)); pointer-events: none;
 }
-.room-message-alert { display: flex; align-items: center; gap: 3px; padding: 4px; pointer-events: auto; }
+.room-message-alert {
+  display: flex; align-items: center; gap: 3px; padding: 4px; pointer-events: auto;
+  background: var(--surface); border: 1px solid var(--accent-line); box-shadow: var(--shadow-overlay);
+}
 .room-message-alert .button { background: transparent; border-color: transparent; min-height: 42px; }
 .room-message-alert .room-message-open { flex: 1; min-width: 0; justify-content: flex-start; text-align: left; }
 .room-message-open > span:not(.avatar) { display: grid; min-width: 0; }
