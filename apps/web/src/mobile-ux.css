@@ -19,23 +19,33 @@
 }
 
 .junction-explorer[open] {
-  inset: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) auto;
-  margin: 0; width: min(94vw, 440px); height: auto; max-height: none;
-  overscroll-behavior: contain; overflow-y: auto;
+  inset: 0; margin: auto; display: flex; flex-direction: column;
+  width: min(calc(100% - 28px), 460px);
+  height: min(720px, calc(var(--app-viewport-height, 100dvh) - max(28px, env(safe-area-inset-top) + env(safe-area-inset-bottom))));
+  max-height: none; padding: 0; overflow: hidden;
 }
-.explorer-filters { display: grid; gap: var(--space-2); }
-.explorer-list { display: grid; gap: var(--space-2); padding: 0; margin: var(--space-3) 0 0; list-style: none; }
-.explorer-list li { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; gap: 9px; align-items: center; padding: 8px; border-radius: var(--radius-control); background: var(--glass-standard); }
-.explorer-list li[aria-current] { border: 1px solid var(--accent-line); }
-.explorer-list li > div { display: grid; overflow-wrap: anywhere; }
-.explorer-list small { color: var(--muted); font-size: .75rem; }
-.explorer-list img { width: 46px; height: 38px; object-fit: cover; border-radius: 7px; }
+.junction-explorer .dialog-top { flex: none; padding: 8px 14px; margin: 0; border-bottom: 1px solid var(--line); }
+.junction-explorer .dialog-top h2 { font-size: 1.0625rem; }
+.junction-explorer .dialog-top .button { width: 42px; padding: 0; }
+.explorer-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 8px 12px; position: relative; }
+.explorer-tools > input { padding-block: 8px; }
+.explorer-filters summary { list-style: none; min-height: 42px; padding-inline: 9px; }
+.explorer-filters summary::-webkit-details-marker { display: none; }
+.explorer-filters[open] summary { color: var(--brand); background: var(--brand-soft); }
+.explorer-filter-options {
+  position: absolute; z-index: 1; inset: 100% 12px auto auto; width: min(280px, calc(100% - 24px));
+  display: grid; gap: 6px; padding: 10px; background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius-control); box-shadow: var(--shadow-overlay);
+}
+.explorer-filter-options .tabs { margin: 0; padding: 0; flex-wrap: wrap; gap: 3px; }
+.explorer-filter-options .tabs .button { padding-inline: 8px; }
+.explorer-feedback:not(:empty) { padding: 0 12px 8px; }
+.explorer-results { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px; background: var(--page); }
+.explorer-list { display: grid; gap: 10px; padding: 0; margin: 0; list-style: none; }
+.junction-explorer .compact-room-card[aria-current] { border-color: var(--brand); }
+.junction-explorer .compact-room-description { -webkit-line-clamp: 3; }
 .explorer-password .button { margin: 4px 4px 0 0; }
 @media (max-width: 767px) {
-  .junction-explorer[open] {
-    inset: auto 0 0; width: 100%; height: 82dvh; max-height: var(--room-height, 100dvh);
-    border-radius: 18px 18px 0 0; padding-bottom: max(16px, env(safe-area-inset-bottom));
-  }
   .room-header .room-header-actions .room-icon-button { width: 34px; }
 }
 

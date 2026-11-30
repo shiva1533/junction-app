@@ -13,7 +13,7 @@
 .room-header .room-heading { display: flex; align-items: center; gap: 9px; }
 .room-heading-copy { min-width: 0; }
 .room-heading-image { flex: none; width: 36px; height: 36px; object-fit: cover; border-radius: 9px; }
-.room-header h1 { font-size: clamp(1rem, 1.7vw, 1.25rem); line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.room-header h1 { font-size: clamp(.9375rem, 1.5vw, 1.125rem); line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .room-heading-meta, .room-voice-status, .room-voice-status > span, .voice-connection, .chat-connection {
   min-width: 0; display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
 }

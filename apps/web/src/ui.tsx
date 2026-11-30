@@ -101,11 +101,11 @@ export function ProfileDialog({ close, complete, accountNext }: {
   </Dialog>;
 }
 export function Logo() { return <span className="logo"><span><AudioLines size={20} aria-hidden="true"/></span>junction.</span>; }
-export function JunctionCard({ room, join, details, disabled, favorite, onFavorite }: {
-  room: Junction; join: () => void; details: () => void; disabled?: boolean; favorite?: boolean; onFavorite?: () => void;
+export function JunctionCard({ room, join, details, disabled, current, favorite, onFavorite }: {
+  room: Junction; join: () => void; details?: () => void; disabled?: boolean; current?: boolean; favorite?: boolean; onFavorite?: () => void;
 }) {
   const [failedImage, setFailedImage] = useState('');
-  return <article className="junction-card compact-room-card">
+  return <article className="junction-card compact-room-card" aria-current={current || undefined}>
     <div className="compact-room-media" aria-hidden="true">
       {room.image && failedImage !== room.image
         ? <img src={junctionArtwork(room.image)} alt="" width={96} height={96} loading="lazy" decoding="async" onError={() => setFailedImage(room.image)}/>
@@ -113,8 +113,8 @@ export function JunctionCard({ room, join, details, disabled, favorite, onFavori
     </div>
     <div className="compact-room-body">
       {room.city && <p className="compact-room-location"><MapPin size={13} aria-hidden="true"/>{room.city}</p>}
-      <h3><button type="button" className="compact-room-title" onClick={details}
-        aria-label={'Details for ' + room.name}>{room.name}</button></h3>
+      <h3>{details ? <button type="button" className="compact-room-title" onClick={details}
+        aria-label={'Details for ' + room.name}>{room.name}</button> : room.name}</h3>
       {room.description && <p className="compact-room-description">{room.description}</p>}
       <div className="compact-room-counts">
         {!!room.onlineAvatars?.length && <span className="compact-room-avatars" aria-hidden="true">
@@ -130,9 +130,9 @@ export function JunctionCard({ room, join, details, disabled, favorite, onFavori
       <span className="compact-room-online" data-active={!!room.online}>
         <i className={room.online ? 'live-dot' : 'idle-dot'} aria-hidden="true"/>{room.online} online
       </span>
-      <Button className="join-button" onClick={join} disabled={disabled || room.full}
-        aria-label={room.full ? room.name + ' is full' : 'Join ' + room.name}>
-        {room.full ? 'Room full' : <>Join <ArrowRight size={14} aria-hidden="true"/></>}
+      <Button className="join-button" onClick={join} disabled={disabled || current || room.full}
+        aria-label={current ? 'Current' : room.full ? room.name + ' is full' : 'Join ' + room.name}>
+        {current ? 'Current' : room.full ? 'Room full' : <>Join <ArrowRight size={14} aria-hidden="true"/></>}
       </Button>
     </footer>
   </article>;

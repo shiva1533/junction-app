@@ -84,7 +84,7 @@ it('labels loading, errors and retry', () => {
 it('keeps microphone disabled while disconnected', () => {
   render(<RoomVoice roomId="hyderabad" socket={null} guest={{ guestId: 'local', nickname: 'Local', avatar: 'moon' }} openProfile={() => {}}/>);
   expect((screen.getByRole('button', { name: 'Unmute microphone' }) as HTMLButtonElement).disabled).toBe(true);
-  expect((screen.getByRole('button', { name: 'Raise hand' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.queryByRole('button', { name: /raise hand|lower hand/i })).toBeNull();
 });
 
 it('discloses direct peer IP exposure before signaling, then joins with the microphone off', async () => {

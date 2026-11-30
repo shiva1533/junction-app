@@ -277,11 +277,6 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, particip
           setScreenError('');
           void mesh.current?.startScreen(screenQuality, shareAudio).catch(error => setScreenError(errorText(error)));
         }} aria-label="Share Screen" title="Share Screen"><MonitorUp size={18}/><span>Share Screen</span></Button>)}
-    <Button disabled={!state} data-active={!!state?.hand} aria-label={state?.hand ? 'Lower hand' : 'Raise hand'}
-      title={state?.hand ? 'Lower hand' : 'Raise hand'}
-      onClick={() => void mesh.current?.setHand().catch(error => setFailure(errorText(error)))}>
-      <Hand size={18}/><span>{state?.hand ? 'Lower hand' : 'Raise hand'}</span>
-    </Button>
     {state && <ReactionPicker send={reactions.send} sending={reactions.sending}/>}
     {!leftVoice && (wanted || matchId) && !!voiceAllowed ? <Button className="danger" aria-label="Leave voice" title="Leave voice" onClick={leaveVoice}><PhoneOff size={18}/><span>Leave voice</span></Button> : !directCall && voiceAllowed &&
       <Button className="primary" disabled={leftVoice && !!matchId} onClick={rejoin}>Rejoin Voice</Button>}

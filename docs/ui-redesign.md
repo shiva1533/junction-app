@@ -64,7 +64,7 @@ The eight Junctions use original generated landmark illustrations served as 320 
 
 ## Compact room rosters and chat alerts
 
-Discovery cards use 16–17px room titles, 13px descriptions and 12px counts, with up to three avatar illustrations from the live public catalog. The preview includes avatar choices only, and protected rooms omit them.
+Discovery cards use 15–16px room titles, 13px descriptions and 12px counts, with up to three avatar illustrations from the live public catalog. The preview includes avatar choices only, and protected rooms omit them. Explore Junctions reuses these cards in a scrollable dialog, with the current room highlighted and search and filters available above the list.
 
 Inside a Junction, compact cards group people who have joined shared voice above people who are still in the room outside shared voice. Muting keeps a participant in voice. People in another shared voice space have a separate status, and private matches are excluded from the shared roster.
 

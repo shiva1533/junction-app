@@ -71,7 +71,7 @@
 
 .discover-layout .card-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .discover-layout .card-grid .skeleton { min-height: 153px; }
-.discover-layout .compact-room-card {
+:is(.discover-layout, .junction-explorer) .compact-room-card {
   display: grid; grid-template-columns: clamp(66px, 21vw, 88px) minmax(0, 1fr);
   grid-template-rows: 1fr auto; align-items: start; gap: 7px 11px; min-width: 0;
   padding: 10px 12px; border-radius: 16px; background: var(--surface); box-shadow: var(--shadow-raised);
@@ -86,7 +86,7 @@
 .compact-room-body { position: relative; min-width: 0; }
 .compact-room-location { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: .75rem; line-height: 1.25; }
 .compact-room-location svg { color: var(--brand); flex: none; }
-.compact-room-body h3 { font-size: clamp(1rem, 1.4vw, 1.0625rem); font-weight: 720; margin: 3px 0; line-height: 1.18; }
+.compact-room-body h3 { font-size: clamp(.9375rem, 1.35vw, 1rem); font-weight: 720; margin: 3px 0; line-height: 1.18; overflow-wrap: anywhere; }
 .compact-room-body:has(.favorite-button) :is(h3, .compact-room-location) { padding-inline-end: 32px; }
 .compact-room-body:has(.favorite-button):not(:has(.compact-room-location)) h3 { min-height: 32px; }
 .compact-room-title { text-align: start; overflow-wrap: anywhere; }
@@ -110,12 +110,12 @@
 .compact-room-counts [data-active=true], .compact-room-online[data-active=true] { color: var(--success-text); }
 .compact-room-avatars .avatar { border: 1.5px solid var(--surface); border-radius: 50%; width: 24px; height: 24px; font-size: .82rem; }
 .compact-room-avatars .avatar + .avatar { margin-inline-start: -8px; }
-.discover-layout .join-button {
-  min-width: 79px; min-height: 44px; margin: 0; padding: 6px 11px; gap: 6px; font-size: .9375rem;
+:is(.discover-layout, .junction-explorer) .join-button {
+  min-width: 79px; min-height: 44px; margin: 0; padding: 6px 11px; gap: 6px; font-size: var(--type-body);
   border: 1px solid transparent; border-radius: 12px; background: var(--brand-soft); color: var(--brand);
 }
-.discover-layout .join-button:enabled { background: var(--brand); color: var(--on-brand); }
-.discover-layout .join-button:hover:enabled { background: var(--brand-hover); border-color: var(--brand); }
+:is(.discover-layout, .junction-explorer) .join-button:enabled { background: var(--brand); color: var(--on-brand); }
+:is(.discover-layout, .junction-explorer) .join-button:hover:enabled { background: var(--brand-hover); border-color: var(--brand); }
 .discover-more { margin-top: 12px; }
 .discover-recent { margin-top: 24px; }
 .discover-recent h2 { display: flex; gap: 8px; align-items: center; font-weight: 700; }

@@ -149,6 +149,7 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
     if (path === '/api/v1/moderation/access') return route.fulfill({ json: { allowed: false } });
     if (path === '/api/v1/junctions') return route.fulfill({ json: { online: 1, rooms: [room, destination, blockedRoom,
       { ...destination, slug: 'closed-fixture', name: 'Full Junction', full: true },
+      { ...destination, slug: 'protected-fixture', name: 'Protected Junction', protected: true },
       { ...destination, slug: 'private-fixture', name: 'Private Junction', visibility: 'private' },
     ] } });
     if (path === '/api/v1/junctions/hyderabad') return route.fulfill({ json: room });
@@ -214,7 +215,7 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
       expect(Math.abs(mic!.y - leave!.y)).toBeLessThan(2);
     }
     await expect(page.getByRole('heading', { name: 'Hyderabad Junction' })).toHaveCSS('font-family', /Inter/);
-    await expect(page.getByRole('heading', { name: 'Hyderabad Junction' })).toHaveCSS('font-size', desktop ? '20px' : '16px');
+    await expect(page.getByRole('heading', { name: 'Hyderabad Junction' })).toHaveCSS('font-size', desktop ? '18px' : '15px');
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     await page.screenshot({ path: test.info().outputPath('light-room.png') });
     await expect(page.getByRole('navigation', { name: 'Discovery navigation' })).toBeHidden();
@@ -291,18 +292,29 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
     await page.getByRole('button', { name: 'Explore Junctions' }).click();
     const explorer = page.getByRole('dialog', { name: 'Explore Junctions' });
     await expect(explorer.getByRole('button', { name: 'Current' })).toBeDisabled();
-    await expect(explorer.getByRole('button', { name: 'Full' })).toBeDisabled();
+    await expect(explorer.getByRole('button', { name: 'Full Junction is full' })).toBeDisabled();
+    const currentCard = explorer.getByRole('article').first();
+    await expect(currentCard).toHaveAttribute('aria-current', 'true');
+    await expect(currentCard.getByRole('heading', { name: room.name })).toBeVisible();
+    await expect(currentCard.getByText(room.description)).toBeVisible();
+    await expect(currentCard.locator('.compact-room-avatars .avatar')).toHaveCount(1);
+    await explorer.getByText('Filters', { exact: true }).click();
+    await expect(explorer.getByLabel('Junction category')).toBeVisible();
+    await explorer.getByText('Filters', { exact: true }).click();
+    await expect(explorer.getByLabel('Junction category')).toBeHidden();
     await expect(explorer.getByText('Private Junction', { exact: true })).toHaveCount(0);
+    await explorer.getByRole('button', { name: 'Join Protected Junction' }).click();
+    await expect(explorer.getByLabel('Room password for Protected Junction')).toBeInViewport();
+    await expect(explorer.getByLabel('Room password for Protected Junction')).toBeFocused();
+    await explorer.getByRole('button', { name: 'Cancel', exact: true }).click();
     await explorer.getByLabel('Search Junctions').fill('Pune');
-    await explorer.getByRole('button', { name: 'Switch' }).click();
+    await explorer.getByRole('button', { name: 'Join Pune Junction' }).click();
     await expect(explorer.getByText('Room filled up.')).toBeVisible();
     expect(roomLeaves).toBe(0);
     expect(mediaLeaves).toBe(0);
     await explorer.getByRole('button', { name: 'Close' }).click();
     await expect(page.getByRole('button', { name: 'Explore Junctions' })).toBeFocused();
-    await page.getByRole('button', { name: 'Raise hand', exact: true }).click();
-    await expect(page.getByLabel('Hand raised')).toBeVisible();
-    await page.getByRole('button', { name: 'Lower hand', exact: true }).click();
+    await expect(page.getByRole('button', { name: /raise hand|lower hand/i })).toHaveCount(0);
     await page.getByLabel('Reactions', { exact: true }).click();
     const emojis = page.getByRole('group', { name: 'Voice emojis' });
     await expect(emojis.getByRole('button')).toHaveCount(10);
@@ -459,7 +471,7 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
     await expect(page.getByLabel('Microphone off', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Explore Junctions' }).click();
     await explorer.getByLabel('Search Junctions').fill('Pune');
-    await explorer.getByRole('button', { name: 'Switch' }).click();
+    await explorer.getByRole('button', { name: 'Join Pune Junction' }).click();
     await expect(page).toHaveURL(/junction\/pune$/);
     await expect(page.getByRole('heading', { name: 'Pune Junction' })).toBeVisible();
     expect(roomLeaves).toBe(1);
@@ -532,7 +544,7 @@ test('purple discovery, account tabs and optional guest entry at the project vie
   await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(252, 251, 255)');
   await expect(page.locator('.junction-card')).toHaveCount(2);
   const firstCard = page.locator('.junction-card').first();
-  await expect(firstCard.locator('.compact-room-title')).toHaveCSS('font-size', mobileNav === 'link' ? '16px' : '17px');
+  await expect(firstCard.locator('.compact-room-title')).toHaveCSS('font-size', mobileNav === 'link' ? '15px' : '16px');
   await expect(firstCard.locator('.compact-room-description')).toHaveCSS('font-size', '13px');
   await expect(firstCard.locator('.compact-room-counts')).toHaveCSS('font-size', '12px');
   await expect(page.getByRole('button', { name: 'Join Random' })).toHaveCSS('background-color', 'rgb(112, 41, 217)');

@@ -130,10 +130,7 @@ test('WebRTC connects and publishes only on request', async ({ page, browser }) 
     for (const tab of [page, peer]) {
       expect(await tab.locator('html').getAttribute('data-mic-requested')).toBeNull();
     }
-    await page.getByRole('button', { name: 'Raise hand' }).click();
-    await expect(people(peer).getByLabel('Hand raised', { exact: true })).toHaveCount(1);
-    await page.getByRole('button', { name: 'Lower hand' }).click();
-    await expect(people(peer).getByLabel('Hand raised', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /raise hand|lower hand/i })).toHaveCount(0);
     await page.getByRole('button', { name: 'Unmute microphone' }).click();
     await expect(people(peer).getByLabel('Microphone on', { exact: true })).toHaveCount(1);
     await expect(page.locator('html')).toHaveAttribute('data-mic-requested', 'true');
