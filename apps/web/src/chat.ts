@@ -84,12 +84,40 @@ export function useChat(roomId: string, eligible: boolean, roomAlerts = false) {
   }, [eligible, token, expiresAt]);
 
   useEffect(() => {
-    if (!eligible || !token) return;
-    const socket: ChatSocket = io(socketUrl, { auth: { token }, timeout: 8000, reconnectionDelayMax: 5000 });
+    if (!eligible || !guestId) return;
+    const sessionToken = () => {
+      const session = identity.getState().session;
+      return session?.guest.guestId === guestId ? session.accessToken : undefined;
+    };
+    let socketToken = sessionToken();
+    const socket: ChatSocket = io(socketUrl, { auth: ack => {
+      socketToken = sessionToken();
+      ack({ token: socketToken });
+    }, timeout: 8000, reconnectionDelayMax: 5000 });
     const typingTimers = new Map<string, number>();
     let disposed = false;
     let generation = 0;
     current.current = socket;
+    let renewing = false;
+    function renewSocket() {
+      const next = sessionToken();
+      if (disposed || !socket.connected || renewing || !next || next === socketToken) return;
+      renewing = true;
+      const run = generation;
+      void socket.timeout(5000).emitWithAck('session:renew', { token: next }).then(ack => {
+        outcome(ack);
+        if (run === generation) socketToken = next;
+      }).catch(() => {
+        // An older server or a revoked session still needs a full handshake.
+        if (!disposed && run === generation && socket.connected && sessionToken()) socket.disconnect().connect();
+      }).finally(() => {
+        renewing = false;
+        renewSocket();
+      });
+    }
+    const unsubscribe = identity.subscribe((state, previous) => {
+      if (state.session?.accessToken !== previous.session?.accessToken) renewSocket();
+    });
     const refreshSocial = () => { void cache.invalidateQueries({ queryKey: ['social', guestId] }); };
     socket.on('social:updated', refreshSocial);
     socket.on('profile:updated', person => {
@@ -131,6 +159,7 @@ export function useChat(roomId: string, eligible: boolean, roomAlerts = false) {
       setRemoved(false);
       refreshSocial();
       const run = ++generation;
+      renewSocket();
       const earliestKnown = oldest.current;
       try {
         const peers = outcome<Guest[]>(await socket.timeout(8000).emitWithAck('room:join', { roomId }));
@@ -158,14 +187,16 @@ export function useChat(roomId: string, eligible: boolean, roomAlerts = false) {
         setError('Chat disconnected. Reconnecting…');
         if (reason === 'io server disconnect') {
           void refresh().then(session => {
-            if (!disposed && session?.accessToken === token) socket.connect();
+            if (!disposed && session?.guest.guestId === guestId) socket.connect();
           }).catch(failure => setError(errorText(failure)));
         }
       }
     });
     socket.on('connect_error', failure => {
       setError('Chat connection failed. ' + (failure.message === 'SESSION_REQUIRED' ? 'Recovering your guest session…' : 'Retry or check your connection.'));
-      if (failure.message === 'SESSION_REQUIRED') void refresh().catch(problem => setError(errorText(problem)));
+      if (failure.message === 'SESSION_REQUIRED') void refresh().then(() => {
+        if (!disposed && !socket.active && sessionToken() && sessionToken() !== socketToken) socket.connect();
+      }).catch(problem => setError(errorText(problem)));
     });
     socket.on('room:participants', event => {
       if (event.roomId !== roomId) return;
@@ -193,12 +224,13 @@ export function useChat(roomId: string, eligible: boolean, roomAlerts = false) {
     });
     return () => {
       disposed = true;
+      unsubscribe();
       socket.disconnect();
       socket.removeAllListeners();
       if (current.current === socket) current.current = null;
       offline();
     };
-  }, [eligible, token, endpoint, roomId, revision, merge, setGeneration, guestId, cache, roomAlerts]);
+  }, [eligible, endpoint, roomId, revision, merge, setGeneration, guestId, cache, roomAlerts]);
 
   async function transmit(message: Draft) {
     setPending(previous => [...previous.filter(value => value.clientMessageId !== message.clientMessageId), { ...message, failed: false }]);

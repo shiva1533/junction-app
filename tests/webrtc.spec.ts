@@ -118,6 +118,10 @@ it('targets signals only once and rejects cross-room, unready and spoofed peers'
   const input = signal(first.ownPeerId, second.ownPeerId);
   expect(voice.signal('one', input)).toMatchObject({ socketId: 'two', event: { from: first.ownPeerId, to: second.ownPeerId } });
   expect(voice.signal('one', input)).toBeUndefined();
+  const restart = { ...input, signalId: randomUUID(), signal: { type: 'restart' as const } };
+  expect(voiceSignal.safeParse(restart).success).toBe(true);
+  expect(voice.signal('one', restart)).toMatchObject({ socketId: 'two', event: { signal: { type: 'restart' } } });
+  expect(() => voice.signal('one', { ...restart, target: third.ownPeerId })).toThrow();
   expect(() => voice.signal('two', input)).toThrow();
   expect(() => voice.signal('one', signal(first.ownPeerId, third.ownPeerId))).toThrow();
   expect(() => voice.signal('one', signal(first.ownPeerId, pending.ownPeerId))).toThrow();

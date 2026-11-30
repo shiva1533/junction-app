@@ -101,6 +101,23 @@
 .voice-person-name small, .voice-peer-status { color: var(--muted); }
 .voice-peer-status { font-size: .69rem; }
 .room-workspace .voice-badges { color: var(--muted); justify-content: center; }
+.voice-signal {
+  display: inline-flex;
+  align-items: end;
+  justify-content: center;
+  gap: 2px;
+  width: 14px;
+  height: 12px;
+  flex: none;
+  color: var(--muted);
+}
+.voice-signal > span { width: 3px; height: 4px; border-radius: 1px; background: currentColor; opacity: .3; }
+.voice-signal > span:nth-child(2) { height: 7px; }
+.voice-signal > span:nth-child(3) { height: 10px; }
+.voice-signal > span[data-filled=true] { opacity: 1; }
+.voice-signal[data-quality="3"] { color: var(--success-text); }
+.voice-signal[data-quality="2"] { color: var(--accent); }
+.voice-signal[data-quality="1"] { color: var(--danger); }
 .room-workspace .voice-badges [aria-label="Hand raised"] { color: var(--accent); }
 .room-workspace .person-speaking {
   border-color: var(--brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 22%, transparent); animation: none;

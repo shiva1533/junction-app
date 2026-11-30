@@ -66,6 +66,10 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
   const voiceSnapshot = { roomId: room.slug, space: 1, ownPeerId: guest.guestId,
     peers: [{ ...guest, peerId: guest.guestId, microphone: false, hand: false }] };
   let latest = message(32, '');
+  let accessToken = 'fixture';
+  let refreshes = 0;
+  let expireAuth = false;
+  const renewedTokens: string[] = [];
   let joins = 0;
   let roomSocket = '';
   let roomLeaves = 0;
@@ -74,6 +78,7 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
   let destinationAttempts = 0;
   let exitAttempts = 0;
   const socket = socketFixture((event, data, reply, sid) => {
+    if (event === 'session:renew') { renewedTokens.push(data.token); reply(null); }
     if (event === 'room:join') {
       if (data.roomId === room.slug) { joins++; roomSocket = sid; }
       reply([guest]);
@@ -145,7 +150,15 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
     const url = new URL(request.url());
     const path = url.pathname;
     if (path === '/socket.io/') return socket.route(route, url);
-    if (path === '/api/v1/auth/refresh') return route.fulfill({ json: { guest, accessToken: 'fixture', expiresAt: Date.now() + 600_000 } });
+    if (path === '/api/v1/auth/refresh') {
+      refreshes++;
+      return route.fulfill({ json: { guest, accessToken, expiresAt: Date.now() + 7_200_000 } });
+    }
+    if (path === '/api/v1/auth/session') {
+      if (!expireAuth) return route.fulfill({ json: guest });
+      expireAuth = false;
+      return route.fulfill({ status: 401, json: { error: { code: 'SESSION_REQUIRED', message: 'Refresh the session' } } });
+    }
     if (path === '/api/v1/moderation/access') return route.fulfill({ json: { allowed: false } });
     if (path === '/api/v1/junctions') return route.fulfill({ json: { online: 1, rooms: [room, destination, blockedRoom,
       { ...destination, slug: 'closed-fixture', name: 'Full Junction', full: true },
@@ -224,6 +237,15 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
     await page.getByRole('button', { name: 'Unmute microphone' }).click();
     await expect(page.getByLabel('Microphone on', { exact: true })).toBeVisible();
     expect(await tracks()).toEqual(['live']);
+    accessToken = 'rotated-fixture';
+    expireAuth = true;
+    for (const sid of socket.ids()) socket.emit(sid, 'account:updated');
+    await expect.poll(() => renewedTokens).toEqual(['rotated-fixture']);
+    await expect(page.getByLabel('Microphone on', { exact: true })).toBeVisible();
+    expect(await tracks()).toEqual(['live']);
+    expect(joins).toBe(1);
+    expect(mediaJoins).toBe(1);
+    expect(mediaLeaves).toBe(0);
     await page.getByRole('link', { name: 'Back to Discover' }).click();
     await expect(page.getByRole('heading', { name: 'Explore Rooms.' })).toBeVisible();
     await expect(mini).toBeInViewport();
@@ -243,9 +265,11 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
       const dock = page.getByRole('navigation', { name: 'Discovery navigation' });
       expect((await mini.boundingBox())!.y + (await mini.boundingBox())!.height).toBeLessThanOrEqual((await dock.boundingBox())!.y);
     }
+    const beforeSwitch = refreshes;
     await page.getByRole('button', { name: 'Join Restricted Junction' }).click();
     await page.getByRole('dialog', { name: 'Switch Junction?' }).getByRole('button', { name: 'Switch Junction' }).click();
     await expect(page.getByText('Admission denied.', { exact: true })).toBeVisible();
+    expect(refreshes).toBe(beforeSwitch);
     await expect(mini.getByRole('button', { name: 'Mute microphone' })).toBeVisible();
     expect(await tracks()).toEqual(['live']);
     await mini.getByRole('link', { name: 'Reopen Hyderabad Junction' }).click();
@@ -475,6 +499,7 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
     await expect(page).toHaveURL(/junction\/pune$/);
     await expect(page.getByRole('heading', { name: 'Pune Junction' })).toBeVisible();
     expect(roomLeaves).toBe(1);
+    await expect.poll(() => refreshes).toBe(beforeSwitch + 1);
     await expect(page.getByLabel('Microphone off', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Share Screen', exact: true }).click();
     await expect(stage.getByText('Live screen')).toBeVisible();

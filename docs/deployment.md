@@ -25,6 +25,6 @@ The build needs development dependencies for TypeScript declarations and Vite. n
 | ROOM_CREATIONS_PER_DAY | Custom room creations per identity in a rolling 24 hours. Default 5. |
 | CUSTOM_ROOM_IDLE_MS | Continuous empty time before a custom room expires. Default 86400000. |
 
-Use HTTPS and secure WebSockets for deployed media and signaling. Provide your own TURN service before enabling relay-only voice. Verify actual relay use and available transfer capacity. Retire obsolete provider variables in the hosting dashboard when deploying this version.
+Use HTTPS and secure WebSockets for deployed media and signaling. Provide a TURN service before enabling relay-only voice. For direct mode in production, configure TURN as a fallback for networks that cannot connect directly. Offer both UDP and a reachable TLS-over-TCP endpoint on port 443 where your TURN service supports them. Verify actual relay use and available transfer capacity. Retire obsolete provider variables in the hosting dashboard when deploying this version.
 
 [Network privacy](webrtc-privacy.md) · [Verification](testing.md)

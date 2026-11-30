@@ -19,7 +19,7 @@ import { requireFriend } from './conversations.js';
 
 export const channel = (roomId: string) => 'room:' + roomId;
 const userChannel = (id: string) => 'guest:' + id;
-type SocketData = { guest: Guest; expiresAt: number; sessionId: string };
+type SocketData = { guest: Guest; expiresAt: number; sessionId: string; token: string };
 
 export function realtime(server: HttpServer, presence: PresenceService) {
   const io = new Server<ClientEvents, ServerEvents, Record<string, never>, SocketData>(server, {
@@ -168,8 +168,9 @@ export function realtime(server: HttpServer, presence: PresenceService) {
   };
   io.use(async (socket, next) => {
     try {
-      const { guest, expiresAt, sessionId } = await authenticate(socket.handshake.auth.token);
-      socket.data = { guest, expiresAt, sessionId };
+      const token = socket.handshake.auth.token;
+      const { guest, expiresAt, sessionId } = await authenticate(token);
+      socket.data = { guest, expiresAt, sessionId, token };
       next();
     } catch (error) { next(new Error(problem(error).code)); }
   });
@@ -177,7 +178,8 @@ export function realtime(server: HttpServer, presence: PresenceService) {
     presence.connect(socket.id, socket.data.guest);
     void socket.join(userChannel(socket.data.guest.guestId));
     void socket.join('session:' + socket.data.sessionId);
-    const expiration = setTimeout(() => socket.disconnect(true), Math.max(0, socket.data.expiresAt - Date.now()));
+    const expire = () => setTimeout(() => socket.disconnect(true), Math.max(0, socket.data.expiresAt - Date.now()));
+    let expiration = expire();
     const windows = new Map<string, { count: number; reset: number }>();
     let voiceActions = Promise.resolve();
     let queuedVoiceActions = 0;
@@ -193,7 +195,7 @@ export function realtime(server: HttpServer, presence: PresenceService) {
           windows.set(event, window);
           if (++window.count > limit) throw new AppError(429, 'RATE_LIMIT', 'Slow down and try again.');
           const input = schema.parse(raw);
-          const { guest } = await authenticate(socket.handshake.auth.token);
+          const { guest } = await authenticate(socket.data.token);
           if (!socket.connected) return;
           reply({ ok: true, data: await handle(input, guest) });
         } catch (error) {
@@ -214,6 +216,20 @@ export function realtime(server: HttpServer, presence: PresenceService) {
         } else void listener(raw, ack);
       });
     }
+
+    listen('session:renew', z.object({ token: z.string().min(1).max(2048) }).strict(), 5, async ({ token }, guest) => {
+      const renewed = await authenticate(token);
+      if (renewed.sessionId !== socket.data.sessionId || renewed.guest.guestId !== guest.guestId) {
+        throw new AppError(403, 'SESSION_MISMATCH', 'This token belongs to a different session.');
+      }
+      if (socket.connected && renewed.expiresAt > socket.data.expiresAt) {
+        socket.data.token = token;
+        socket.data.expiresAt = renewed.expiresAt;
+        clearTimeout(expiration);
+        expiration = expire();
+      }
+      return null;
+    });
 
     listen('room:join', roomInput, 15, ({ roomId }, guest) => retention.run(roomId, async () => {
       const room = await requireMembership(roomId, guest.guestId);

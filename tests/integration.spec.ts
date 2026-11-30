@@ -2,6 +2,7 @@ import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import mongoose from 'mongoose';
+import jwt from 'jsonwebtoken';
 import supertest from 'supertest';
 import { io as connect, type Socket } from 'socket.io-client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -9,6 +10,7 @@ import type { ClientEvents, Message, ServerEvents, Session } from '@junction/sha
 import { createApp } from '../apps/api/src/app.js';
 import { publicGuest } from '../apps/api/src/auth.js';
 import { seedCities } from '../apps/api/src/cities.js';
+import { config } from '../apps/api/src/config.js';
 import { Guests, Junctions, Messages, Sessions, VoiceReports, models } from '../apps/api/src/models.js';
 
 const database = process.env.TEST_MONGODB_URI;
@@ -391,4 +393,71 @@ describe.skipIf(!database)('real MongoDB REST and Socket.IO', () => {
     expect(await Messages.exists({ _id: sent.data.id })).toBeTruthy();
     for (const socket of [a, b, c]) socket.disconnect();
   }, 25_000);
+
+  it('renews the same socket session past its initial token expiry and rejects a different session', async () => {
+    const agent = supertest.agent(app);
+    const session: Session = (await agent.post(prefix + '/auth/guest').set(csrf)
+      .send({ nickname: 'Renewal', avatar: 'moon' }).expect(201)).body;
+    const { sid, iat, exp } = jwt.decode(session.accessToken) as { sid: string; iat: number; exp: number };
+    expect(exp - iat).toBe(7200);
+    expect(session.expiresAt).toBe(exp * 1000);
+    const sign = (sessionId: string, expiresAt: number) => jwt.sign({ sid: sessionId, exp: expiresAt }, config.JWT_SECRET,
+      { algorithm: 'HS256', subject: session.guest.guestId, issuer: 'junction', audience: 'junction-web' });
+    const expiry = Math.floor(Date.now() / 1000) + 4;
+    await http.post(prefix + '/junctions/hyderabad/join').set(bearer(session)).send({}).expect(200);
+    const socket = await socketFor({ ...session, accessToken: sign(sid, expiry) });
+    const socketId = socket.id;
+    try {
+      expect(await socket.timeout(3000).emitWithAck('room:join', room)).toMatchObject({ ok: true });
+      const reservation = await socket.timeout(3000).emitWithAck('webrtc:join', { ...room, directConsent: true });
+      if (!reservation.ok) throw Error(reservation.error.message);
+      const peerId = reservation.data.ownPeerId;
+      expect(await socket.timeout(3000).emitWithAck('webrtc:ready', { peerId })).toMatchObject({ ok: true });
+      const other: Session = (await http.post(prefix + '/auth/guest').set(csrf)
+        .send({ nickname: 'Other session', avatar: 'moon' }).expect(201)).body;
+      expect(await socket.timeout(3000).emitWithAck('session:renew', { token: other.accessToken }))
+        .toMatchObject({ ok: false, error: { code: 'SESSION_MISMATCH' } });
+      const refreshed: Session = (await agent.post(prefix + '/auth/refresh').set(csrf).send({}).expect(200)).body;
+      const refreshedClaims = jwt.decode(refreshed.accessToken) as { iat: number; exp: number };
+      expect(refreshedClaims.exp - refreshedClaims.iat).toBe(7200);
+      expect(await socket.timeout(3000).emitWithAck('session:renew', { token: refreshed.accessToken }))
+        .toMatchObject({ ok: true });
+      async function joinVoice(guest: Session) {
+        await http.post(prefix + '/junctions/hyderabad/join').set(bearer(guest)).send({}).expect(200);
+        const client = await socketFor(guest);
+        expect(await client.timeout(3000).emitWithAck('room:join', room)).toMatchObject({ ok: true });
+        const joining = await client.timeout(3000).emitWithAck('webrtc:join', { ...room, directConsent: true });
+        if (!joining.ok) throw Error(joining.error.message);
+        const id = joining.data.ownPeerId;
+        expect(await client.timeout(3000).emitWithAck('webrtc:ready', { peerId: id })).toMatchObject({ ok: true });
+        return { client, id };
+      }
+      const third: Session = (await http.post(prefix + '/auth/guest').set(csrf)
+        .send({ nickname: 'Third session', avatar: 'moon' }).expect(201)).body;
+      const left = await joinVoice(other);
+      const right = await joinVoice(third);
+      await new Promise(resolve => setTimeout(resolve, Math.max(0, expiry * 1000 - Date.now()) + 150));
+      expect(socket.id).toBe(socketId);
+      expect(await socket.timeout(3000).emitWithAck('webrtc:mic', { peerId, on: true })).toMatchObject({ ok: true });
+      const remaining = new Promise<Parameters<ServerEvents['webrtc:peers']>[0]>(resolve =>
+        left.client.on('webrtc:peers', function leftRoom(snapshot) {
+          if (snapshot.peers.some(person => person.peerId === peerId)) return;
+          left.client.off('webrtc:peers', leftRoom);
+          resolve(snapshot);
+        }));
+      socket.disconnect();
+      expect((await remaining).peers.map(person => person.peerId).sort()).toEqual([left.id, right.id].sort());
+      const retried = await joinVoice(refreshed);
+      expect(retried.id).not.toBe(peerId);
+      const received = new Promise(resolve => right.client.once('webrtc:signal', resolve));
+      expect(await left.client.timeout(3000).emitWithAck('webrtc:signal', {
+        peerId: left.id, target: right.id, signalId: randomUUID(), signal: { type: 'restart' },
+      })).toMatchObject({ ok: true });
+      expect(await received).toMatchObject({ from: left.id, to: right.id });
+      for (const client of [left.client, right.client, retried.client]) client.disconnect();
+    } finally {
+      socket.disconnect();
+    }
+  }, 12_000);
+
 });

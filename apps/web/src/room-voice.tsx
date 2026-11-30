@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { createPortal } from 'react-dom';
 import { Hand, Headphones, Mic, MicOff, MonitorUp, PhoneOff, Settings2, Volume2, VolumeX } from 'lucide-react';
@@ -6,16 +6,19 @@ import type { Guest, IceSettings, MatchState, VoiceSnapshot } from '@junction/sh
 import { authorized, errorText } from './api';
 import { outcome, type ChatSocket } from './chat';
 import { Avatar, Button, Disclosure, Notice } from './ui';
-import { VoiceMesh, type MeshState } from './webrtc';
+import { VoiceMesh, type MeshState, type VoiceQuality } from './webrtc';
 import { ScreenStage } from './screen-stage';
 import type { ScreenQuality } from './screen-capture';
 import { ReactionGlyph, ReactionPicker, useVoiceReactions } from './voice-reactions';
 import { junctionVoice } from './voice-session-state';
 
+const microphoneRecoveryMs = 20_000;
+
 type AudioOutputPicker = MediaDevices & { selectAudioOutput?: () => Promise<MediaDeviceInfo> };
 
-export default function RoomVoice({ roomId, socket, guest, openProfile, participants, voiceGuestIds = [], directCall = false, toolbarTarget, statusTarget, matchTarget, aloneAction, onPublishing, minimized = false, roomName, miniAboveDock, onVoiceChanged }: {
+export default function RoomVoice({ roomId, socket, guest, openProfile, participants, voiceGuestIds = [], directCall = false, toolbarTarget, statusTarget, matchTarget, aloneAction, onPublishing, minimized = false, roomName, miniAboveDock, onVoiceChanged, leaving = false }: {
   roomId: string; socket: ChatSocket | null; guest: Guest; openProfile: (guest: Guest) => void; directCall?: boolean;
+  leaving?: boolean;
   participants?: Guest[];
   voiceGuestIds?: string[];
   toolbarTarget?: HTMLElement | null;
@@ -34,6 +37,7 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, particip
   });
   const [wanted, setWanted] = useState(!directCall);
   const [leftVoice, setLeftVoice] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
   const [speaker, setSpeaker] = useState(true);
   const [volume, setVolume] = useState(1);
   const [dataSaver, setDataSaver] = useState(() => {
@@ -66,6 +70,16 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, particip
   const canChooseOutput = typeof devices?.selectAudioOutput === 'function' && typeof HTMLMediaElement.prototype.setSinkId === 'function';
   const screenSupported = typeof navigator.mediaDevices?.getDisplayMedia === 'function';
   const mesh = useRef<VoiceMesh | null>(null);
+  const parkedMicrophone = useRef<{ track: MediaStreamTrack; expiry: number; until: number } | null>(null);
+  const releaseParkedMicrophone = useCallback(() => {
+    const parked = parkedMicrophone.current;
+    if (!parked) return;
+    parkedMicrophone.current = null;
+    window.clearTimeout(parked.expiry);
+    parked.track.stop();
+  }, []);
+  useEffect(() => releaseParkedMicrophone, [releaseParkedMicrophone, roomId, guest.guestId]);
+  useEffect(() => { if (leaving) releaseParkedMicrophone(); }, [leaving, releaseParkedMicrophone]);
   const playback = useRef({ speaker, volume });
   const quality = useRef(dataSaver);
   const outputId = useRef('');
@@ -103,7 +117,7 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, particip
   }, [socket, roomId, revision]);
 
   useEffect(() => {
-    if (!socket || !settings || leftVoice || junctionBusy || (directCall ? !matchId : !wanted && !matchId) || !voiceAllowed) return;
+    if (!socket || !settings || leftVoice || leaving || junctionBusy || (directCall ? !matchId : !wanted && !matchId) || !voiceAllowed) return;
     if (typeof RTCPeerConnection === 'undefined') {
       setFailure('This browser does not support WebRTC voice.');
       return;
@@ -118,6 +132,7 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, particip
     const revoked = (event: { peerId: string; message: string }) => {
       if (event.peerId !== peerId) return;
       peerId = undefined;
+      releaseParkedMicrophone();
       engine?.close();
       mesh.current = null;
       setState(null);
@@ -126,7 +141,22 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, particip
     };
     const sync = (value: VoiceSnapshot) => engine?.reconcile(value);
     const signal = (event: Parameters<VoiceMesh['receive']>[0]) => engine?.receive(event);
-    const disconnect = () => engine?.close();
+    const disconnect = (reason: string) => {
+      const interrupted = !matchId && !directCall && ['transport close', 'transport error', 'ping timeout'].includes(reason);
+      setReconnecting(interrupted);
+      setSettings(undefined);
+      if (interrupted) {
+        const track = engine?.takeMicrophone();
+        if (track) {
+          releaseParkedMicrophone();
+          parkedMicrophone.current = { track, until: Date.now() + microphoneRecoveryMs,
+            expiry: window.setTimeout(releaseParkedMicrophone, microphoneRecoveryMs) };
+        }
+      } else {
+        releaseParkedMicrophone();
+      }
+      engine?.close();
+    };
     socket.on('webrtc:peers', sync);
     socket.on('webrtc:signal', signal);
     socket.on('webrtc:revoked', revoked);
@@ -148,16 +178,26 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, particip
         if (!cancelled && peerId === id) {
           // The readiness broadcast may have already established peer connections.
           engine.ensureInitialSnapshot(ready);
+          setReconnecting(false);
           onVoiceChanged?.();
+          const parked = parkedMicrophone.current;
+          if (parked) {
+            parkedMicrophone.current = null;
+            window.clearTimeout(parked.expiry);
+            if (matchId || directCall || Date.now() >= parked.until) parked.track.stop();
+            else void engine.resumeMic(parked.track).catch(error => { if (!cancelled) setFailure(errorText(error)); });
+          }
         }
       } catch (error) {
         if (!cancelled) {
+          releaseParkedMicrophone();
           engine?.close();
           mesh.current = null;
           if (peerId) cleanup(peerId);
           peerId = undefined;
           setState(null);
           if (!matchId) setWanted(false);
+          setReconnecting(false);
           setFailure(errorText(error));
         }
       }
@@ -173,7 +213,7 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, particip
       if (peerId) cleanup(peerId);
       setState(null);
     };
-  }, [socket, settings, roomId, wanted, voiceAllowed, consent, matchId, directCall, leftVoice, junctionBusy, onVoiceChanged]);
+  }, [socket, settings, roomId, wanted, voiceAllowed, consent, matchId, directCall, leftVoice, leaving, junctionBusy, onVoiceChanged, releaseParkedMicrophone]);
 
   function acceptPrivacy() {
     try { sessionStorage.setItem('junction-direct-voice-v1', 'accepted'); } catch { /* Keep consent for this visit. */ }
@@ -233,9 +273,15 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, particip
       setMatchFailure(errorText(error));
     }
   }
-  const status = leftVoice ? 'Voice off' : !socket ? 'Waiting for chat connection' : settings?.mode === 'disabled' ? 'Voice unavailable'
+  const status = leftVoice ? 'Voice off' : reconnecting && !state ? 'Reconnecting voice' : !socket ? 'Waiting for chat connection' : settings?.mode === 'disabled' ? 'Voice unavailable'
     : state?.connection ?? (wanted && (voiceAllowed || !settings && !failure) ? 'Connecting' : 'Voice off');
-  const reachedVoice = status === 'Connected' || status === 'Listening';
+  const reachedVoice = status === 'Connected' || status === 'Partially connected' || status === 'Listening';
+  const hasFailedPeer = state?.people.some(person => person.connection === 'failed');
+  const hasRelay = settings?.iceServers.some(server => server.urls.some(url => /^turns?:/i.test(url)));
+  function retryVoice() {
+    setFailure('');
+    if (!mesh.current?.retryFailedPeers()) rejoin();
+  }
   const voiceCount = state ? state.people.length + 1 : 0;
   const localVoiceIds = new Set(state ? [guest.guestId, ...state.people.map(person => person.guestId)] : []);
   const sharedVoiceIds = new Set(voiceGuestIds);
@@ -250,9 +296,11 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, particip
   }}>{directCall ? 'Start voice call' : 'Find a private voice match'}</Button>;
 
   function leaveVoice() {
+    releaseParkedMicrophone();
     mesh.current?.close();
     setState(null);
     setLeftVoice(true);
+    setReconnecting(false);
     setWanted(false);
     setFailure('');
     if (match.status !== 'idle') void matchAction('cancel');
@@ -278,22 +326,22 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, particip
           void mesh.current?.startScreen(screenQuality, shareAudio).catch(error => setScreenError(errorText(error)));
         }} aria-label="Share Screen" title="Share Screen"><MonitorUp size={18}/><span>Share Screen</span></Button>)}
     {state && <ReactionPicker send={reactions.send} sending={reactions.sending}/>}
-    {!leftVoice && (wanted || matchId) && !!voiceAllowed ? <Button className="danger" aria-label="Leave voice" title="Leave voice" onClick={leaveVoice}><PhoneOff size={18}/><span>Leave voice</span></Button> : !directCall && voiceAllowed &&
+    {!leftVoice && (wanted || matchId) && (voiceAllowed || reconnecting) ? <Button className="danger" aria-label="Leave voice" title="Leave voice" onClick={leaveVoice}><PhoneOff size={18}/><span>Leave voice</span></Button> : !directCall && voiceAllowed &&
       <Button className="primary" disabled={leftVoice && !!matchId} onClick={rejoin}>Rejoin Voice</Button>}
   </div>;
   return <>
-    {minimized && state && roomName && createPortal(
+    {minimized && (state || reconnecting) && roomName && createPortal(
       <section className="voice-mini glass-popover" aria-label="Active Junction voice"
         data-above-dock={miniAboveDock}>
         <Link className="voice-mini-room" to={'/junction/' + roomId} aria-label={'Reopen ' + roomName}>
           <span className="voice-mini-icon"><Headphones size={19} aria-hidden="true"/></span>
           <span className="voice-mini-details"><strong>{roomName}</strong>
-            <small role="status">{state.screen?.local ? status + ' · Sharing screen' : reachedVoice ? status + ' · In voice' : status}</small>
+            <small role="status">{state?.screen?.local ? status + ' · Sharing screen' : reachedVoice ? status + ' · In voice' : status}</small>
           </span>
         </Link>
-        <Button type="button" disabled={busy} aria-label={state.microphone ? 'Mute microphone' : 'Unmute microphone'}
-          title={state.microphone ? 'Mute microphone' : 'Unmute microphone'} onClick={() => void changeMic()}>
-          {state.microphone ? <Mic size={19}/> : <MicOff size={19}/>}
+        <Button type="button" disabled={busy || !state} aria-label={state?.microphone ? 'Mute microphone' : 'Unmute microphone'}
+          title={state?.microphone ? 'Mute microphone' : 'Unmute microphone'} onClick={() => void changeMic()}>
+          {state?.microphone ? <Mic size={19}/> : <MicOff size={19}/>}
         </Button>
         <Button type="button" aria-label={playbackOn ? 'Mute speaker' : 'Enable speaker audio'}
           title={playbackOn ? 'Mute speaker' : 'Enable speaker audio'}
@@ -349,7 +397,11 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, particip
       </div>}
       {settings?.mode === 'disabled' && <Notice text="Voice is unavailable on this deployment. Chat is available."/>}
       {leftVoice && !directCall && <p className="voice-off-message">You’re still in this Junction. Text chat is available.</p>}
-      {failure && <Notice text={failure} retry={socket && settings?.mode !== 'disabled' ? rejoin : undefined}/>}
+      {failure && <Notice text={failure} retry={socket && settings?.mode !== 'disabled' ? retryVoice : undefined}/>}
+      {hasFailedPeer && !failure && <Notice
+        text={hasRelay ? 'Voice could not reach one or more people. Retry the connection.'
+          : 'Direct voice could not reach one or more people. Some networks require a TURN relay.'}
+        retry={socket ? retryVoice : undefined}/>}
       {screenError && <Notice text={screenError}/>}
       {reactions.error && <Notice text={reactions.error}/>}
       {state?.capture.video && state.capture.requestedAudio && !state.capture.audio &&
@@ -364,6 +416,7 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, particip
             <span className="voice-person-name">{guest.nickname} <small>(you)</small></span>
             <div className="voice-badges">{state.microphone ? <Mic size={15} aria-label="Microphone on"/> : <MicOff size={15} aria-label="Microphone off"/>}
               {participants && <span aria-hidden="true">{state.microphone ? 'Mic on' : 'Muted'}</span>}
+              <VoiceSignal quality={state.quality} reconnecting={status === 'Reconnecting'}/>
               {state.hand && <Hand size={15} aria-label="Hand raised"/>}{state.speaking && <span className="sr-only">Speaking</span>}</div>
           </div>}
           {state?.people.map(person => <div key={person.peerId} className={person.speaking ? 'person-tile person-speaking' : 'person-tile'}>
@@ -373,11 +426,12 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, particip
             <div className="voice-badges">{person.microphone && person.connection === 'connected'
               ? <Mic size={15} aria-label="Microphone on"/> : <MicOff size={15} aria-label="Microphone off"/>}
             {participants && person.connection === 'connected' && <span aria-hidden="true">{person.microphone ? 'Mic on' : 'Muted'}</span>}
+            <VoiceSignal quality={person.quality} reconnecting={person.connection === 'disconnected'}/>
             {person.hand && <Hand size={15} aria-label="Hand raised"/>}{person.speaking && <span className="sr-only">Speaking</span>}</div>
           </div>)}
           {otherVoice.map(person => <div key={person.guestId} className="person-tile roster-status-tile">
             <RosterProfile person={person} own={guest.guestId} open={openProfile}/>
-            <span className="voice-badges"><Headphones size={13} aria-hidden="true"/> Other voice space</span>
+            <span className="voice-badges"><Headphones size={13} aria-hidden="true"/> Other voice space <VoiceSignal/></span>
           </div>)}
           </div>
         </section>}
@@ -385,7 +439,7 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, particip
           <h3>Listening ({listeners.length})</h3>
           <div className="voice-people listening-people">{listeners.map(person => <div key={person.guestId} className="person-tile roster-status-tile">
             <RosterProfile person={person} own={guest.guestId} open={openProfile}/>
-            <span className="voice-badges"><Headphones size={13} aria-hidden="true"/> In room</span>
+            <span className="voice-badges"><Headphones size={13} aria-hidden="true"/> In room <VoiceSignal/></span>
           </div>)}</div>
         </section>}
         {!directCall && state && stageCount === 1 && <div className="voice-alone"><p>You're the only one in voice.</p>{aloneAction}</div>}
@@ -404,6 +458,14 @@ export default function RoomVoice({ roomId, socket, guest, openProfile, particip
     </section>
     {toolbarTarget === undefined ? toolbar : toolbarTarget && createPortal(toolbar, toolbarTarget)}
   </>;
+}
+
+function VoiceSignal({ quality, reconnecting }: { quality?: VoiceQuality; reconnecting?: boolean }) {
+  const status = reconnecting ? 'Reconnecting' : quality === 3 ? 'Good' : quality === 2 ? 'Fair' : quality === 1 ? 'Weak' : 'Unavailable';
+  const label = 'Voice connection quality: ' + status;
+  return <span className="voice-signal" role="img" title={label} aria-label={label} data-quality={quality ?? 0}>
+    {[1, 2, 3].map(bar => <span key={bar} aria-hidden="true" data-filled={bar <= (quality ?? 0)}/>)}
+  </span>;
 }
 
 function RosterProfile({ person, own, open }: { person: Guest; own: string; open: (person: Guest) => void }) {

@@ -1,9 +1,10 @@
 # Socket.IO contract
 
-The client supplies `auth.token` on handshake. Client payloads use the Junction slug as `roomId`. Acks use `{ ok: true, data }` or `{ ok: false, error: { code, message } }`. Types and validation schemas live in `packages/shared/src/index.ts`.
+Access tokens are valid for two hours. Switching to a different Junction after successful admission refreshes the current guest session. The client supplies `auth.token` on handshake. Client payloads use the Junction slug as `roomId`. Acks use `{ ok: true, data }` or `{ ok: false, error: { code, message } }`. Types and validation schemas live in `packages/shared/src/index.ts`.
 
 | Event | Direction | Purpose |
 | --- | --- | --- |
+| session:renew | Client to server | Accepts a fresh access token for the existing guest session and extends the active socket without leaving its rooms. |
 | room:join | Client to server | Requires REST membership. Acknowledges the unique guest roster. |
 | room:leave | Client to server | Removes this socket from the room. Use the REST route for a full guest membership leave. |
 | room:participants | Server to room | Current deduplicated room roster and `voiceGuestIds` for ready participants across shared voice spaces. Updates on room or shared voice entry and exit. Private matches are excluded from `voiceGuestIds`. |
@@ -20,7 +21,7 @@ The client supplies `auth.token` on handshake. Client payloads use the Junction 
 | webrtc:ready | Client to server | Confirms peerId before the reservation expires. Returns the voice snapshot. |
 | webrtc:leave | Client to server | Releases peerId and raised hand. Text membership is independent. |
 | webrtc:peers | Server to eligible voice sockets | Snapshot contains own peer ID, space number and guest, mic and raised-hand metadata. |
-| webrtc:signal | Both | Client sends peerId, target, signalId and offer, answer or candidate. Server derives from and sends to the addressed socket. |
+| webrtc:signal | Both | Client sends peerId, target, signalId and an offer, answer, candidate or ICE restart request. Server derives from and sends to the addressed socket. |
 | webrtc:mic | Client to server | Sets on/off metadata for the caller's confirmed peerId. |
 | webrtc:hand | Client to server | Sets raised-hand metadata for the caller's confirmed peerId. |
 | room:quick-reaction | Both | Client sends its socket-owned `peerId`, a supported `emoji` and a UUID `eventId`. The server derives the room, space and sender and delivers `{ id, peerId, emoji }` to eligible, ready peers in the same voice space. Reactions expire locally and are held only in memory for rate limiting and deduplication. |

@@ -3,11 +3,13 @@ import { outcome, type ChatSocket } from './chat';
 import { ScreenCapture, type ScreenCaptureView, type ScreenQuality } from './screen-capture';
 
 type Signal = Parameters<ServerEvents['webrtc:signal']>[0]['signal'];
-export type PeerView = VoicePeer & { connection: RTCPeerConnectionState; speaking: boolean };
+export type VoiceQuality = 1 | 2 | 3;
+export type PeerView = VoicePeer & { connection: RTCPeerConnectionState; speaking: boolean; quality?: VoiceQuality };
 type Peer = {
   pc: RTCPeerConnection; info: VoicePeer; initiator: boolean; sender?: RTCRtpSender; audio?: HTMLAudioElement;
   candidates: RTCIceCandidateInit[]; operations: Promise<void>; timer?: number; retry?: number;
-  restarted: boolean; wasConnected: boolean; remoteSpeaking: boolean;
+  restarted: boolean; exhausted: boolean; wasConnected: boolean; remoteSpeaking: boolean;
+  quality?: VoiceQuality;
   mic?: RTCRtpTransceiver; display?: RTCRtpTransceiver; displayAudio?: RTCRtpTransceiver;
   incomingVideo?: MediaStreamTrack; incomingDisplayAudio?: MediaStreamTrack;
   screenSample?: { timestamp: number; bytes: number; shareId: string };
@@ -16,7 +18,8 @@ export type VoiceMetrics = { sentBytes: number; receivedBytes: number; sentPacke
 export type ScreenView = { id: string; sharer: VoicePeer; video?: MediaStreamTrack; audio?: MediaStreamTrack; audioActive: boolean; local: boolean };
 export type MeshState = {
   ownPeerId: string; space: number; people: PeerView[]; playback: boolean; microphone: boolean; hand: boolean; speaking: boolean;
-  connection: 'Listening' | 'Connecting' | 'Connected' | 'Reconnecting' | 'Connection failed';
+  connection: 'Listening' | 'Connecting' | 'Connected' | 'Reconnecting' | 'Partially connected' | 'Connection failed';
+  quality?: VoiceQuality;
   metrics: VoiceMetrics;
   capture: ScreenCaptureView; screen?: ScreenView;
 };
@@ -80,12 +83,19 @@ export class VoiceMesh {
   private publish() {
     if (this.disposed) return;
     const peers = [...this.peers.values()];
-    const people = peers.map(peer => ({ ...peer.info, connection: peer.pc.connectionState,
-      speaking: peer.remoteSpeaking && peer.pc.connectionState === 'connected' && peer.info.microphone }));
+    const people = peers.map(({ pc, info, exhausted, remoteSpeaking, quality }) => ({ ...info,
+      connection: exhausted ? 'failed' as const
+        : pc.connectionState === 'failed' ? 'connecting' as const : pc.connectionState,
+      quality: pc.connectionState === 'connected' ? quality : undefined,
+      speaking: remoteSpeaking && pc.connectionState === 'connected' && info.microphone }));
+    const connected = peers.filter(peer => peer.pc.connectionState === 'connected').length;
     const connection = !peers.length ? 'Listening'
-      : peers.every(peer => peer.pc.connectionState === 'connected') ? 'Connected'
-      : peers.some(peer => peer.pc.connectionState === 'closed' || peer.pc.connectionState === 'failed' && !peer.timer) ? 'Connection failed'
+      : connected === peers.length ? 'Connected'
+      : connected > 0 ? 'Partially connected'
+      : peers.every(peer => peer.exhausted) ? 'Connection failed'
       : peers.some(peer => peer.wasConnected || peer.restarted) ? 'Reconnecting' : 'Connecting';
+    const quality = people.reduce<VoiceQuality | undefined>((worst, peer) =>
+      peer.quality === undefined || worst !== undefined && worst <= peer.quality ? worst : peer.quality, undefined);
     const capture = this.screenCapture.view;
     const active = this.sharing?.peerId === this.ownId && this.sharing.shareId !== capture.shareId ? undefined : this.sharing;
     const sharer = active && this.voiceMembers.find(person => person.peerId === active.peerId);
@@ -96,7 +106,7 @@ export class VoiceMesh {
     } : undefined;
     this.update({ ownPeerId: this.ownId, space: this.space, people, connection, playback: this.playbackBlocked.size === 0, capture, screen,
       microphone: this.track?.readyState === 'live' && this.track.enabled, hand: this.hand,
-      speaking: this.speaking && !!this.track?.enabled, metrics: this.metrics });
+      speaking: this.speaking && !!this.track?.enabled, quality, metrics: this.metrics });
   }
 
   private async send(target: string, signal: Signal) {
@@ -124,10 +134,10 @@ export class VoiceMesh {
     const pc = new RTCPeerConnection({ iceServers: this.settings.iceServers,
       iceTransportPolicy: this.settings.mode === 'relay' ? 'relay' : 'all' });
     const peer: Peer = { pc, info, initiator: this.ownId < info.peerId, candidates: [],
-      operations: Promise.resolve(), restarted: false, wasConnected: false, remoteSpeaking: false };
+      operations: Promise.resolve(), restarted: false, exhausted: false, wasConnected: false, remoteSpeaking: false };
     this.peers.set(info.peerId, peer);
     pc.onicecandidate = ({ candidate }) => {
-      if (!candidate) return;
+      if (!candidate?.candidate) return;
       void this.send(info.peerId, { type: 'candidate', candidate: candidate.candidate,
         sdpMid: candidate.sdpMid, sdpMLineIndex: candidate.sdpMLineIndex,
         usernameFragment: candidate.usernameFragment ?? null }).catch(() => {});
@@ -162,6 +172,7 @@ export class VoiceMesh {
       } else void this.play(peer);
     };
     pc.onconnectionstatechange = () => {
+      if (pc.connectionState !== 'connected') peer.quality = undefined;
       if (pc.connectionState === 'connected') {
         clearTimeout(peer.timer);
         clearTimeout(peer.retry);
@@ -169,20 +180,13 @@ export class VoiceMesh {
         peer.retry = undefined;
         peer.wasConnected = true;
         peer.restarted = false;
+        peer.exhausted = false;
       }
       if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
-        if (peer.wasConnected) {
-          this.stopMic();
-          this.stopScreen();
+        if (!peer.exhausted) {
+          this.watch(peer);
+          if (!peer.restarted) this.scheduleRestart(peer, 1500);
         }
-        if (peer.initiator && !peer.restarted && peer.retry === undefined) {
-          peer.retry = window.setTimeout(() => {
-            peer.retry = undefined;
-            peer.restarted = true;
-            this.serial(peer, () => this.offer(peer, true));
-          }, 1500);
-        }
-        this.watch(peer);
       }
       this.publish();
     };
@@ -204,12 +208,53 @@ export class VoiceMesh {
   private watch(peer: Peer) {
     peer.timer ??= window.setTimeout(() => {
       peer.timer = undefined;
-      if (peer.pc.connectionState !== 'connected') {
-        this.remove(peer.info.peerId, false);
-        this.error('A peer could not connect. Use Retry Voice to reconnect.');
-        this.publish();
+      if (peer.pc.connectionState === 'connected') {
+        peer.restarted = false;
+      } else if (!peer.restarted) {
+        this.scheduleRestart(peer);
+      } else {
+        this.exhaust(peer);
       }
     }, this.settings.timeoutMs);
+  }
+
+  private exhaust(peer: Peer) {
+    peer.exhausted = true;
+    const peers = [...this.peers.values()];
+    if (peers.some(other => other.wasConnected) && peers.every(other => other.exhausted)) {
+      this.stopMic();
+      this.stopScreen();
+    }
+    this.publish();
+  }
+
+  private scheduleRestart(peer: Peer, delay = 0, requested = false) {
+    if (peer.retry !== undefined || peer.restarted && !peer.exhausted) return;
+    peer.retry = window.setTimeout(() => {
+      peer.retry = undefined;
+      this.serial(peer, async () => {
+        if (!requested && peer.pc.connectionState === 'connected') return;
+        if (peer.pc.signalingState !== 'stable') {
+          if (peer.timer === undefined) this.exhaust(peer);
+          return;
+        }
+        peer.restarted = true;
+        peer.exhausted = false;
+        clearTimeout(peer.timer);
+        peer.timer = undefined;
+        this.watch(peer);
+        this.publish();
+        if (peer.initiator) await this.offer(peer, true);
+        else await this.send(peer.info.peerId, { type: 'restart' });
+      });
+    }, delay);
+  }
+
+  retryFailedPeers() {
+    const failed = [...this.peers.values()].filter(peer => peer.exhausted);
+    if (!failed.length || failed.some(peer => peer.pc.signalingState !== 'stable')) return false;
+    for (const peer of failed) this.scheduleRestart(peer);
+    return true;
   }
 
   private async offer(peer: Peer, restart = false) {
@@ -224,6 +269,10 @@ export class VoiceMesh {
     if (event.to !== this.ownId || !peer) return;
     const { pc } = peer;
     const { signal } = event;
+    if (signal.type === 'restart') {
+      if (peer.initiator) this.scheduleRestart(peer, 0, true);
+      return;
+    }
     this.serial(peer, async () => {
       if (signal.type === 'candidate') {
         const { type: _, ...candidate } = signal;
@@ -321,6 +370,26 @@ export class VoiceMesh {
       stream.getTracks().forEach(item => item.stop());
       return;
     }
+    await this.resumeMic(track);
+  }
+
+  // Move an explicitly enabled microphone to a replacement mesh after a short transport outage.
+  takeMicrophone() {
+    const track = this.track;
+    if (!track?.enabled || track.readyState !== 'live') return;
+    track.enabled = false;
+    track.onended = null;
+    this.track = undefined;
+    this.micRun++;
+    return track;
+  }
+
+  async resumeMic(track: MediaStreamTrack) {
+    if (this.disposed || !this.socket.connected || this.track || track.readyState !== 'live') {
+      track.stop();
+      return;
+    }
+    const run = ++this.micRun;
     this.track = track;
     track.enabled = false;
     track.onended = () => { this.stopMic(); this.error('The microphone was disconnected.'); };
@@ -333,6 +402,7 @@ export class VoiceMesh {
       track.enabled = true;
       this.publish();
     } catch {
+      if (this.disposed || run !== this.micRun) return;
       this.stopMic();
       throw new Error('The microphone could not be published.');
     }
@@ -410,10 +480,15 @@ export class VoiceMesh {
         if (!stats) return;
         let speaking = false;
         let screenBytes = 0;
+        let rtt: number | undefined;
+        let jitter: number | undefined;
         stats.forEach(row => {
           if (row.type === 'inbound-rtp' && row.kind === 'audio') {
             speaking ||= peer.info.microphone && (row.mid === peer.mic?.mid || row.trackIdentifier === peer.mic?.receiver.track.id) &&
               (row.audioLevel ?? 0) > 0.035;
+            if (readMetrics && (typeof row.mid === 'string' && row.mid === peer.mic?.mid ||
+                typeof row.trackIdentifier === 'string' && row.trackIdentifier === peer.mic?.receiver.track.id) &&
+                Number.isFinite(row.jitter)) jitter = row.jitter;
             metrics.receivedPackets += row.packetsReceived ?? 0;
           }
           if (row.type === 'outbound-rtp' && row.kind === 'audio') metrics.sentPackets += row.packetsSent ?? 0;
@@ -426,9 +501,17 @@ export class VoiceMesh {
             const pair = stats.get(row.selectedCandidatePairId);
             metrics.sentBytes += pair?.bytesSent ?? 0;
             metrics.receivedBytes += pair?.bytesReceived ?? 0;
-            metrics.rttMs = Math.max(metrics.rttMs, (pair?.currentRoundTripTime ?? 0) * 1000);
+            if (Number.isFinite(pair?.currentRoundTripTime)) {
+              rtt = pair.currentRoundTripTime;
+              metrics.rttMs = Math.max(metrics.rttMs, pair.currentRoundTripTime * 1000);
+            }
           }
         });
+        if (readMetrics && peer.pc.connectionState === 'connected' && this.peers.get(peer.info.peerId) === peer) {
+          peer.quality = rtt === undefined ? undefined
+            : rtt >= 0.35 || (jitter ?? 0) >= 0.06 ? 1
+            : rtt >= 0.15 || (jitter ?? 0) >= 0.03 ? 2 : 3;
+        }
         changed ||= peer.remoteSpeaking !== speaking;
         peer.remoteSpeaking = speaking;
         if (readMetrics && this.sharing && (this.sharing.peerId === this.ownId || this.sharing.peerId === peer.info.peerId)) {
@@ -460,10 +543,10 @@ export class VoiceMesh {
     }
   }
 
-  private remove(id: string, forget = true) {
+  private remove(id: string) {
     const peer = this.peers.get(id);
     if (!peer) return;
-    if (forget) this.peers.delete(id);
+    this.peers.delete(id);
     clearTimeout(peer.timer);
     clearTimeout(peer.retry);
     peer.timer = undefined;

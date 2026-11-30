@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, matchPath, useLocation, useNavigate, useNavigationType } from 'react-router';
 import { ChevronLeft, Compass, Ellipsis, Info, LogOut, Menu, MessageCircle, Reply, Send, Shuffle, Users, X } from 'lucide-react';
 import { emojis, sendInput, type Guest, type Junction, type Message } from '@junction/shared';
-import { authorized, errorText, identity, request } from './api';
+import { authorized, errorText, identity, refresh, request } from './api';
 import { useChat } from './chat';
 import { AccountMenu } from './discovery';
 import { FriendsDialog, GuestSocialDialog, ModerationDialog, ReportGuest } from './social';
@@ -218,6 +218,7 @@ export function RoomSessionHost(recovery: Recovery) {
   const [held, setHeld] = useState<HeldRoom>();
   const [publishing, setPublishing] = useState(false);
   const [confirmed, setConfirmed] = useState('');
+  const previousAdmission = useRef<{ roomId: string; guestId: string } | undefined>(undefined);
   const current = held?.guestId === guestId ? held : undefined;
   useEffect(() => {
     if (held && !current) {
@@ -242,6 +243,12 @@ export function RoomSessionHost(recovery: Recovery) {
       await trackRoomLeave(owner, previousId, () => authorized('/junctions/' + previousId + '/leave', 'POST')).catch(() => {});
       refreshCatalog();
     }
+    const previous = previousAdmission.current;
+    if (previous?.guestId === owner && previous.roomId !== next.roomId &&
+        identity.getState().session?.guest.guestId === owner) {
+      // Keep an admitted room usable if the refresh endpoint is temporarily unavailable.
+      await refresh().catch(() => {});
+    }
   }
 
   // Preserve the admitted room's React key while it is minimized. A second view
@@ -252,7 +259,10 @@ export function RoomSessionHost(recovery: Recovery) {
       visible={item.roomId === roomId} onVoiceChanged={refreshCatalog}
       miniAboveDock={location.pathname === '/' || location.pathname === '/messages'} onRelease={() => release(item.roomId)}
       onPublishing={item.roomId === current?.visit.roomId ? setPublishing : undefined}
-      onBeforeJoin={admit} onJoined={(joinedVisit, owner) => setHeld({ visit: { ...joinedVisit, hash: '' }, guestId: owner })}/>)}
+      onBeforeJoin={admit} onJoined={(joinedVisit, owner) => {
+        previousAdmission.current = { roomId: joinedVisit.roomId, guestId: owner };
+        setHeld({ visit: { ...joinedVisit, hash: '' }, guestId: owner });
+      }}/>)}
     {needsConfirmation && current && <Dialog title="Switch Junction?" close={() => void navigate(current.visit.pathname, { replace: true })}>
       <p>Switching Junctions will end your current microphone or screen share.</p>
       <div className="form-actions">
@@ -559,7 +569,7 @@ function RoomContent({ visit, visible, recovering, recoveryError, retry, miniAbo
           {chat.activity && <div className="room-activity" role="status"><span>{chat.activity.nickname} joined the Junction.</span>
             <Button aria-label="Dismiss room activity" onClick={chat.dismissActivity}><X size={15}/></Button></div>}
           <VoiceBoundary><Suspense fallback={<Spinner label="Loading voice controls"/>}>
-            <RoomVoice roomId={roomId} socket={leaving ? null : chat.voiceSocket} guest={guest} openProfile={setSocial} participants={chat.participants} voiceGuestIds={chat.voiceGuestIds}
+            <RoomVoice roomId={roomId} leaving={leaving} socket={leaving ? null : chat.voiceSocket} guest={guest} openProfile={setSocial} participants={chat.participants} voiceGuestIds={chat.voiceGuestIds}
               toolbarTarget={toolbarTarget} statusTarget={statusTarget} matchTarget={matchTarget} onPublishing={setPublishing}
               minimized={!visible} roomName={room.data?.name ?? 'Junction'} miniAboveDock={miniAboveDock} onVoiceChanged={onVoiceChanged}
               aloneAction={room.data && room.data.visibility !== 'private' && <Button onClick={() => setInviteOpen(true)}>Invite someone</Button>}/>

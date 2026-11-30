@@ -9,7 +9,7 @@ import { AppError, unauthorized } from './errors.js';
 import { Friendships, Guests, Sessions } from './models.js';
 import { hashPassword, verifyPassword } from './passwords.js';
 
-const accessSeconds = 600;
+const accessSeconds = 2 * 60 * 60;
 const sessionMs = 7 * 24 * 60 * 60 * 1000;
 const refreshRaceMs = 3000;
 const cookie = production ? '__Host-junction_refresh' : 'junction_refresh';

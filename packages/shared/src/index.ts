@@ -113,6 +113,7 @@ export const voiceSignal = z.object({
   signal: z.discriminatedUnion('type', [
     z.object({ type: z.literal('offer'), sdp: z.string().min(1).max(12000) }).strict(),
     z.object({ type: z.literal('answer'), sdp: z.string().min(1).max(12000) }).strict(),
+    z.object({ type: z.literal('restart') }).strict(),
     z.object({ type: z.literal('candidate'), candidate: z.string().min(1).max(2048),
       sdpMid: z.string().max(32).nullable(), sdpMLineIndex: z.number().int().min(0).max(15).nullable(),
       usernameFragment: z.string().max(256).nullable() }).strict(),
@@ -132,6 +133,7 @@ export type MatchState = { status: 'idle' | 'waiting' } |
   { status: 'offered' | 'active'; id: string; guest: Guest; expiresAt: number; accepted?: boolean };
 type VoiceAck<T> = (response: Ack<T>) => void;
 export type ClientEvents = {
+  'session:renew': (input: { token: string }, ack: VoiceAck<null>) => void;
   'room:quick-reaction': (input: z.infer<typeof quickReactionInput>, ack: VoiceAck<null>) => void;
   'webrtc:join': (input: z.infer<typeof voiceJoin>, ack: VoiceAck<VoiceSnapshot>) => void;
   'webrtc:ready': (input: z.infer<typeof voiceMember>, ack: VoiceAck<VoiceSnapshot>) => void;

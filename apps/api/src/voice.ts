@@ -134,7 +134,7 @@ export function createVoice(limits: { peers: number; spaces: number; total: numb
       const sender = own(socketId, input.peerId);
       const target = peers.get(input.target);
       if (!sender.ready || !target?.ready || target === sender || !canPair(sender, target)) throw forbidden();
-      if (input.signal.type !== 'candidate' && !validVoiceMedia(input.signal.sdp, !!sender.peer.screenCapable && !!target.peer.screenCapable)) {
+      if ((input.signal.type === 'offer' || input.signal.type === 'answer') && !validVoiceMedia(input.signal.sdp, !!sender.peer.screenCapable && !!target.peer.screenCapable)) {
         throw forbidden();
       }
       if (sender.signals.has(input.signalId)) return;

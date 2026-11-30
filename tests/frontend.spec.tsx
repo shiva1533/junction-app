@@ -6,11 +6,12 @@ import { junctionArtwork } from '../apps/web/src/junction-artwork';
 import RoomVoice from '../apps/web/src/room-voice';
 import { identity } from '../apps/web/src/api';
 import type { ChatSocket } from '../apps/web/src/chat';
-import { VoiceMesh } from '../apps/web/src/webrtc';
+import { VoiceMesh, type MeshState } from '../apps/web/src/webrtc';
 import { ScreenStage } from '../apps/web/src/screen-stage';
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   sessionStorage.clear();
@@ -104,6 +105,124 @@ it('discloses direct peer IP exposure before signaling, then joins with the micr
   await waitFor(() => expect(emitWithAck).toHaveBeenCalledWith('webrtc:ready', { peerId: 'peer' }));
   expect(emitWithAck).toHaveBeenCalledWith('webrtc:join', { roomId: 'hyderabad', directConsent: true, matchId: undefined, screenCapable: true });
   expect(capture).not.toHaveBeenCalled();
+});
+
+it('retries an unreachable peer independently and recovers without dropping healthy voice', async () => {
+  vi.useFakeTimers();
+  const sockets: TestPeer[] = [];
+  class TestPeer {
+    connectionState: RTCPeerConnectionState = 'new';
+    signalingState: RTCSignalingState = 'stable';
+    onconnectionstatechange?: () => void;
+    localDescription?: RTCSessionDescriptionInit;
+    createOffer = vi.fn(async () => ({ type: 'offer' as const, sdp: 'audio fixture' }));
+    addTransceiver = () => ({ sender: { replaceTrack: vi.fn().mockResolvedValue(undefined), getParameters: () => ({ encodings: [] }) } });
+    roundTripTime = 0.05;
+    getStats = async () => new Map<string, object>([
+      ['transport', { type: 'transport', selectedCandidatePairId: 'pair' }],
+      ['pair', { currentRoundTripTime: this.roundTripTime }],
+    ]);
+    close = vi.fn();
+    constructor() { sockets.push(this); }
+    async setLocalDescription(value: RTCSessionDescriptionInit) { this.localDescription = value; }
+    change(state: RTCPeerConnectionState) {
+      this.connectionState = state;
+      this.onconnectionstatechange?.();
+    }
+  }
+  vi.stubGlobal('RTCPeerConnection', TestPeer);
+  vi.stubGlobal('RTCRtpReceiver', { getCapabilities: () => null });
+  const stop = vi.fn();
+  const track = { readyState: 'live', enabled: false, stop };
+  vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: async () => ({ getAudioTracks: () => [track] }) } });
+  const emitWithAck = vi.fn(async (_event: string, _payload: unknown) => ({ ok: true, data: null }));
+  const socket = { connected: true, timeout: () => ({ emitWithAck }) } as unknown as ChatSocket;
+  let state!: MeshState;
+  const mesh = new VoiceMesh(socket, 'm', { mode: 'all', iceServers: [], timeoutMs: 2000, bitrate: 20000 },
+    next => { state = next; }, vi.fn(), 1);
+  const person = (id: string) => ({ peerId: id, guestId: id, nickname: id, avatar: 'moon' as const, microphone: false, hand: false });
+  const requests = () => emitWithAck.mock.calls.filter(([, data]) =>
+    (data as { signal?: { type: string } }).signal?.type === 'restart');
+  try {
+    mesh.reconcile({ ownPeerId: 'm', roomId: 'vizag', space: 1, peers: ['m', 'a', 'z'].map(person) });
+    await vi.advanceTimersByTimeAsync(0);
+    const [interrupted, other] = sockets;
+    interrupted.roundTripTime = 0.5;
+    // A peer that remains in the initial ICE state still gets a fresh attempt.
+    await vi.advanceTimersByTimeAsync(2001);
+    expect(other.createOffer).toHaveBeenCalledWith({ iceRestart: true });
+    interrupted.change('connected');
+    other.change('connected');
+    await mesh.toggleMic();
+    await vi.advanceTimersByTimeAsync(4900);
+    expect(state.people.map(peer => peer.quality)).toEqual([1, 3]);
+    expect(state.quality).toBe(1);
+    interrupted.change('failed');
+    expect(state.people.map(peer => peer.quality)).toEqual([undefined, 3]);
+    expect(state.quality).toBe(3);
+    expect(state.connection).toBe('Partially connected');
+    expect(state.microphone).toBe(true);
+    const before = requests().length;
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(requests()).toHaveLength(before + 1);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(state.people.find(peer => peer.peerId === 'a')?.connection).toBe('failed');
+    expect(other.close).not.toHaveBeenCalled();
+    expect(stop).not.toHaveBeenCalled();
+    expect(mesh.retryFailedPeers()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(requests()).toHaveLength(before + 2);
+    interrupted.change('connected');
+    expect(state.connection).toBe('Connected');
+    expect(state.microphone).toBe(true);
+    interrupted.change('disconnected');
+    other.change('disconnected');
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(state.microphone).toBe(true);
+    interrupted.change('connected');
+    other.change('connected');
+    expect(state.connection).toBe('Connected');
+    expect(stop).not.toHaveBeenCalled();
+    interrupted.change('failed');
+    other.change('failed');
+    await vi.advanceTimersByTimeAsync(3501);
+    expect(state.microphone).toBe(false);
+    expect(stop).toHaveBeenCalledOnce();
+    expect(state.connection).toBe('Connection failed');
+  } finally {
+    mesh.close();
+  }
+});
+
+it('resumes an enabled microphone on a replacement voice connection without starting a new capture', async () => {
+  const track = { readyState: 'live', enabled: false, stop: vi.fn() };
+  const getUserMedia = vi.fn(async () => ({ getAudioTracks: () => [track] }));
+  vi.stubGlobal('navigator', { mediaDevices: { getUserMedia } });
+  const emitWithAck = vi.fn().mockResolvedValue({ ok: true, data: null });
+  const socket = { connected: true, timeout: () => ({ emitWithAck }) } as unknown as ChatSocket;
+  const settings = { mode: 'all' as const, iceServers: [], timeoutMs: 15000, bitrate: 20000 };
+  let state!: MeshState;
+  const oldMesh = new VoiceMesh(socket, 'old', settings, vi.fn(), vi.fn(), 1);
+  const newMesh = new VoiceMesh(socket, 'new', settings, next => { state = next; }, vi.fn(), 1);
+  try {
+    expect(oldMesh.takeMicrophone()).toBeUndefined();
+    await oldMesh.toggleMic();
+    const parked = oldMesh.takeMicrophone();
+    if (!parked) throw Error('Expected the previously enabled track');
+    expect(track.enabled).toBe(false);
+    oldMesh.close();
+    expect(track.stop).not.toHaveBeenCalled();
+    await newMesh.resumeMic(parked);
+    expect(getUserMedia).toHaveBeenCalledOnce();
+    expect(emitWithAck).toHaveBeenLastCalledWith('webrtc:mic', { peerId: 'new', on: true });
+    expect(state.microphone).toBe(true);
+    await newMesh.toggleMic();
+    expect(newMesh.takeMicrophone()).toBeUndefined();
+    expect(track.stop).toHaveBeenCalledOnce();
+  } finally {
+    oldMesh.close();
+    newMesh.close();
+  }
 });
 
 it('releases a microphone granted after voice has closed without publishing it', async () => {
