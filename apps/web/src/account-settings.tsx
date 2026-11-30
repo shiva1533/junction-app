@@ -235,7 +235,7 @@ function Appearance({ user, onDirty, save }: { user: OwnProfile; onDirty: Dirty;
   return <form className="settings-card" onSubmit={submit}>
     <h2>App appearance</h2><p>These choices follow this identity across Junction.</p>
     <Choices<AppearanceSettings['mode']> title="Theme" values={['Light', 'Dark']} current={value.mode}
-      label={next => next + ' Purple'} render={next => <i className="theme-swatch" data-preview={next} aria-hidden="true"/>}
+      label={next => next === 'Dark' ? 'Dark Slate' : 'Light Slate'} render={next => <i className="theme-swatch" data-preview={next} aria-hidden="true"/>}
       select={next => draft.set('mode', next)}/>
     <Choices title="Accent palette" values={accentPalettes} current={value.accent} select={next => draft.set('accent', next)}
       render={next => <i className="settings-swatch" data-accent={next}/>}/>

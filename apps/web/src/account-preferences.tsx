@@ -87,7 +87,7 @@ export function AccountPreferences({ recovering }: { recovering: boolean }) {
     root.dataset.chatBackground = appearance.chatBackground;
     root.dataset.seasonal = String(appearance.seasonal);
     const chrome = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-    if (chrome) chrome.content = appearance.mode === 'Dark' ? '#0f0d18' : '#fcfbff';
+    if (chrome) chrome.content = getComputedStyle(root).getPropertyValue('--page').trim();
     try {
       if (session) localStorage.setItem('junction-appearance', JSON.stringify(appearance));
       else localStorage.removeItem('junction-appearance');

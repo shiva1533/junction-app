@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-mode="Dark" data-accent="Slate" data-chat-background="Plain">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta name="theme-color" content="#fcfbff">
+  <meta name="theme-color" content="#000000">
   <link rel="icon" href="/junction.svg" type="image/svg+xml">
   <title>Junction · Explore Rooms</title>
   <script>
@@ -14,7 +14,7 @@
         if (typeof appearance.accent === 'string') document.documentElement.dataset.accent = appearance.accent;
         if (typeof appearance.chatBackground === 'string') document.documentElement.dataset.chatBackground = appearance.chatBackground;
         document.documentElement.dataset.seasonal = String(appearance.seasonal === true);
-        if (appearance.mode === 'Dark') document.querySelector('meta[name="theme-color"]').content = '#0f0d18';
+        if (appearance.mode === 'Light') document.querySelector('meta[name="theme-color"]').content = '#f5f8fc';
       }
     } catch {}
   </script>

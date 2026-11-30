@@ -5,7 +5,7 @@ Account settings is a modal on desktop and a full-screen dialog on phones. It op
 | Section | Behavior |
 | --- | --- |
 | Profile | Edit the display name, bio, illustrated avatar, card colors and cover. Guests retain their existing nickname validation. Registered accounts use separate usernames with a 14-day cooldown and current-password confirmation. |
-| Appearance | Light Purple is the default and Dark Purple is available in the same theme picker. Eight accent palettes, four chat patterns and optional seasonal decorations remain available. Existing saved choices are applied on account recovery. |
+| Appearance | Dark Slate is the default and Light Slate is available in the same theme picker. Eight accent palettes, four chat patterns and optional seasonal decorations remain available. Existing saved choices are applied on account recovery. |
 | Notifications | Friend, private message, group message and Junction activity preferences control in-app alerts and optional sound. Do Not Disturb pauses optional alerts. Show message previews controls whether eligible in-room alerts include message text. Use the mute action in an individual conversation to silence its alerts. The room's activity control updates the account-wide Junction activity preference. |
 | Recovery | Guests see their expiration and can upgrade in place. Registered users can change their password, see active session dates and sign out their other sessions. The one-time recovery code is the recovery method. Email reset is unavailable. |
 

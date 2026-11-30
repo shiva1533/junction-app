@@ -148,8 +148,8 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .settings-options { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .settings-avatars { margin: 0; }
 .settings-swatch { width: 16px; height: 16px; border-radius: 50%; background: var(--card-light, var(--accent-dark)); border: 1px solid var(--line); }
-.theme-swatch { width: 18px; height: 18px; border: 1px solid #7029d9; border-radius: 6px; background: #f3ecff; }
-.theme-swatch[data-preview="Dark"] { background: #272037; border-color: #a78bfa; }
+.theme-swatch { width: 18px; height: 18px; border: 1px solid #35577e; border-radius: 6px; background: #e6eef8; }
+.theme-swatch[data-preview="Dark"] { background: #0c0e12; border-color: #8aa6cc; }
 .settings-pattern { width: 25px; height: 18px; background-color: var(--secondary); border: 1px solid var(--line); border-radius: 4px; }
 .settings-card > .button, .settings-fields > .button { justify-self: start; }
 .settings-card .form-actions { align-items: center; margin: 0; }

@@ -20,7 +20,7 @@ export const notificationSettings = z.object({
   junctionActivity: z.boolean(), sound: z.boolean(), desktop: z.boolean(), doNotDisturb: z.boolean(),
   messagePreviews: z.boolean().optional(),
 }).strict();
-export const defaultAppearance: AppearanceSettings = { mode: 'Light', accent: 'Violet', chatBackground: 'Plain', seasonal: false };
+export const defaultAppearance: AppearanceSettings = { mode: 'Dark', accent: 'Slate', chatBackground: 'Plain', seasonal: false };
 export const defaultNotifications: NotificationSettings = {
   friendRequests: true, privateMessages: true, groupMessages: true, junctionActivity: false, sound: false, desktop: false, doNotDisturb: false,
   messagePreviews: true,

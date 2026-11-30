@@ -208,7 +208,7 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
     await expect(listening).toHaveCount(0);
     socket.emit(roomSocket, 'room:participants', { ...roster, voiceGuestIds: [guest.guestId] });
     await expect(listening.getByRole('button', { name: sender.nickname })).toBeVisible();
-    await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(252, 251, 255)');
+    await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(245, 248, 252)');
     if (!desktop) {
       const mic = await page.getByRole('button', { name: 'Unmute microphone' }).boundingBox();
       const leave = await page.getByRole('button', { name: 'Leave voice', exact: true }).boundingBox();
@@ -232,7 +232,7 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
     const miniFont = await mini.locator('strong').evaluate(element => getComputedStyle(element).fontSize);
     await expect(page.locator('.compact-room-avatars .avatar-moon').first()).toBeVisible();
     await page.locator('html').evaluate(root => { root.dataset.mode = 'Dark'; });
-    await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(15, 13, 24)');
+    await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(0, 0, 0)');
     await expect(title).toHaveCSS('font-size', titleFont);
     await expect(mini.locator('strong')).toHaveCSS('font-size', miniFont);
     await page.locator('html').evaluate(root => { root.dataset.mode = 'Light'; });
@@ -496,7 +496,7 @@ test('room chat stays mounted through desktop, tablet and mobile layout changes'
   }
 });
 
-test('purple discovery, account tabs and optional guest entry at the project viewport', async ({ page }) => {
+test('dark slate discovery, account tabs and optional guest entry at the project viewport', async ({ page }) => {
   test.skip(process.env.TEST_PRODUCT_UI !== '1', 'Build the app and set TEST_PRODUCT_UI=1 to run this UI fixture.');
   await page.route('https://junction.example/**', async route => {
     const { pathname } = new URL(route.request().url());
@@ -541,19 +541,24 @@ test('purple discovery, account tabs and optional guest entry at the project vie
   await expect(page.getByRole('group', { name: 'Discovery views' })).toHaveCount(0);
   await expect(page.getByLabel('Sort Junctions')).toHaveValue('Most Active');
   await page.getByLabel('Sort Junctions').selectOption('Most Voice Participants');
-  await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(252, 251, 255)');
+  await expect(page.locator('html')).toHaveAttribute('data-mode', 'Dark');
+  await expect(page.locator('html')).toHaveAttribute('data-accent', 'Slate');
+  await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', /^#(?:000|000000)$/);
   await expect(page.locator('.junction-card')).toHaveCount(2);
   const firstCard = page.locator('.junction-card').first();
   await expect(firstCard.locator('.compact-room-title')).toHaveCSS('font-size', mobileNav === 'link' ? '15px' : '16px');
   await expect(firstCard.locator('.compact-room-description')).toHaveCSS('font-size', '13px');
   await expect(firstCard.locator('.compact-room-counts')).toHaveCSS('font-size', '12px');
-  await expect(page.getByRole('button', { name: 'Join Random' })).toHaveCSS('background-color', 'rgb(112, 41, 217)');
+  await expect(firstCard).toHaveCSS('background-color', 'rgb(12, 14, 18)');
+  await expect(page.getByRole('button', { name: 'Join Random' })).toHaveCSS('background-color', 'rgb(138, 166, 204)');
+  await expect(page.getByRole('button', { name: 'Join Random' })).toHaveCSS('color', 'rgb(11, 20, 33)');
   if (mobileNav === 'link') await page.setViewportSize({ width: 390, height: 760 });
   const art = page.locator('.junction-card img').first();
   await expect(art).toHaveAttribute('src', '/cities/hyderabad-landmark.webp');
   await art.scrollIntoViewIfNeeded();
   await expect.poll(() => art.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(320);
-  await page.screenshot({ path: test.info().outputPath('light-discover.png') });
+  await page.screenshot({ path: test.info().outputPath('dark-slate-discover.png') });
   await expect(page.locator('.junction-card').first()).toContainText('0 online');
   await expect(page.getByText('Meet new people.', { exact: true })).toBeVisible();
   await expect(nav.getByRole('button', { name: 'Favorites' })).toHaveCount(0);
@@ -827,18 +832,20 @@ test('account settings save profile and appearance, gate alerts, and show recove
     await expect(dialog.getByText('Photo removed.', { exact: true })).toBeVisible();
 
     await nav.getByRole('button', { name: 'Appearance' }).click();
-    await expect(dialog.getByRole('button', { name: 'Dark Purple', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    for (const name of ['Light Purple', 'Ocean', 'Waves']) await dialog.getByRole('button', { name, exact: true }).click();
+    await expect(dialog.getByRole('button', { name: 'Dark Slate', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    for (const name of ['Light Slate', 'Ocean', 'Waves']) await dialog.getByRole('button', { name, exact: true }).click();
     await dialog.getByRole('checkbox', { name: 'Seasonal decorations' }).check();
     await dialog.getByRole('button', { name: 'Save appearance' }).click();
-    await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(252, 251, 255)');
+    await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(245, 248, 252)');
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#f5f8fc');
     await expect(page.locator('html')).toHaveAttribute('data-accent', 'Ocean');
     await expect(page.locator('html')).toHaveAttribute('data-seasonal', 'true');
     expect(await page.locator('.hero').evaluate(node => getComputedStyle(node, '::after').content)).not.toBe('none');
     await page.screenshot({ path: test.info().outputPath('light-appearance.png') });
-    await dialog.getByRole('button', { name: 'Dark Purple', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Dark Slate', exact: true }).click();
     await dialog.getByRole('button', { name: 'Save appearance' }).click();
-    await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(15, 13, 24)');
+    await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', /^#(?:000|000000)$/);
     await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('junction-appearance') ?? '{}').mode)).toBe('Dark');
 
     await nav.getByRole('button', { name: 'Notifications' }).click();

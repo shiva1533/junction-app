@@ -46,7 +46,7 @@
 .discover-layout .hero-art {
   position: static; width: 100%; height: auto; max-width: 170px;
   padding: 5%; justify-self: center; border-radius: 30% 46% 38% 40%;
-  background: var(--brand-soft); opacity: 1; filter: none;
+  background: var(--brand-soft); opacity: 1; filter: saturate(.68) hue-rotate(-35deg);
 }
 .discover-directory-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
 .discover-directory-actions .button { min-height: 42px; gap: 6px; padding-inline: 10px; font-size: .82rem; border-radius: 12px; }
